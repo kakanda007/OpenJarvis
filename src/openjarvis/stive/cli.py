@@ -1,6 +1,8 @@
 """Unified CLI for ANDY (Assistant Neural Digital Yourself).
 
 Runs on top of OpenJarvis primitives without modifying upstream CLI modules.
+Supports trilingual text & voice interaction: Indonesian (id), English (en),
+and Japanese (ja).
 """
 
 from __future__ import annotations
@@ -8,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import List, Optional, Sequence
@@ -20,6 +23,23 @@ from openjarvis.engine import get_engine
 from openjarvis.prompt.builder import SystemPromptBuilder
 from openjarvis.stive.commands import match_command
 from openjarvis.stive.router import HybridRouter, RouteDecision, strip_route_prefix
+from openjarvis.stive.voice import (
+    SUPPORTED_LANGUAGES,
+    TrilingualSTT,
+    TrilingualTTS,
+    detect_language,
+    record_until_silence,
+    voice_dependency_status,
+)
+
+_MODE_ALIASES: dict[str, str] = {
+    "auto": "auto",
+    "ollama": "ollama",
+    "local": "ollama",
+    "lokal": "ollama",
+    "classai": "classai",
+    "cloud": "classai",
+}
 
 
 def _repo_dir() -> Path:
@@ -30,10 +50,9 @@ def _default_persona_path() -> Path:
     return _repo_dir() / "configs" / "openjarvis" / "prompts" / "personas" / "andy-id.md"
 
 
-def _build_system_prompt() -> str:
+def _build_system_prompt(preferred_lang: str = "auto") -> str:
     cfg = load_config()
     persona = _default_persona_path()
-    # Ensure ANDY's persona file is loaded even if user config predates Phase 1.
     if persona.is_file() and (
         not cfg.memory_files.soul_path or not Path(cfg.memory_files.soul_path).expanduser().is_file()
     ):
@@ -42,14 +61,22 @@ def _build_system_prompt() -> str:
         cfg.system_prompt.timezone = os.environ.get("JARVIS_TIMEZONE", "Asia/Jakarta")
     template = cfg.agent.default_system_prompt or (
         "Kamu adalah ANDY (Assistant Neural Digital Yourself), asisten AI pribadi lokal "
-        "dengan karakter seperti Jarvis. Jawab dalam Bahasa Indonesia yang natural dan ringkas."
+        "dengan karakter seperti Jarvis. Jawab dalam bahasa pengguna (Indonesia, English, atau 日本語)."
     )
     builder = SystemPromptBuilder(
         agent_template=template,
         memory_files_config=cfg.memory_files,
         system_prompt_config=cfg.system_prompt,
     )
-    return builder.build()
+    base = builder.build()
+    lang = (preferred_lang or "auto").strip().lower()
+    if lang == "en":
+        return f"{base}\n\n[Language Override] Reply in English with a calm British-Jarvis tone."
+    if lang == "ja":
+        return f"{base}\n\n[Language Override] 丁寧で落ち着いた日本語（です・ます調）で返答してください。"
+    if lang == "id":
+        return f"{base}\n\n[Language Override] Balas dalam Bahasa Indonesia yang natural dan ringkas."
+    return base
 
 
 def _list_ollama_models(host: str) -> Optional[List[str]]:
@@ -106,103 +133,13 @@ def _make_router(*, enable_deterministic: bool = True) -> HybridRouter:
     return HybridRouter(enable_deterministic=enable_deterministic)
 
 
-def _cmd_status(_args: argparse.Namespace) -> int:
-    ollama_host = os.environ.get("LOCAL_OLLAMA_HOST", "http://localhost:11434")
-    local_model = os.environ.get("LOCAL_OLLAMA_MODEL", "qwen2.5:3b")
-    classai_url = os.environ.get("CLASSAI_BASE_URL", "https://router.classai.id/v1")
-    classai_model = os.environ.get("CLASSAI_MODEL", "claude-sonnet-5.5")
-    classai_key_set = bool(os.environ.get("CLASSAI_API_KEY", "").strip())
-    routing_mode = os.environ.get("ANDY_ROUTING_MODE", "auto")
-    persona = _default_persona_path()
-
-    models = _list_ollama_models(ollama_host)
-    print("ANDY (Assistant Neural Digital Yourself) — Status")
-    print("=" * 52)
-    print(f"Mode routing : {routing_mode}")
-    print(f"Persona      : {persona} ({'OK' if persona.is_file() else 'MISSING'})")
-    if models is None:
-        print(f"Ollama lokal : OFFLINE ({ollama_host})")
-    else:
-        shown = ", ".join(models) if models else "(belum ada model)"
-        print(f"Ollama lokal : ONLINE ({ollama_host})")
-        print(f"Model lokal  : target={local_model} | terpasang=[{shown}]")
-    print(f"ClassAI URL  : {classai_url}")
-    print(f"ClassAI Key  : {'TERISI' if classai_key_set else 'KOSONG (isi configs/stive/.env.local)'}")
-    print(f"Model cloud  : {classai_model}")
-    return 0
-
-
-def _cmd_route(args: argparse.Namespace) -> int:
-    query = " ".join(args.prompt).strip()
-    router = _make_router(enable_deterministic=not args.no_deterministic)
-    decision = router.decide(
-        query,
-        engine_override=args.engine,
-        model_override=args.model,
-        allow_deterministic=not args.no_deterministic,
-    )
-    print(f"Tier   : {decision.tier}")
-    print(f"Engine : {decision.engine}")
-    print(f"Model  : {decision.model}")
-    print(f"Skor   : {decision.complexity_score:.2f}")
-    print(f"Alasan : {decision.reason}")
-    return 0
-
-
-def _cmd_ask(args: argparse.Namespace) -> int:
-    query = " ".join(args.prompt).strip()
-    if not query:
-        print("Error: pertanyaan kosong.", file=sys.stderr)
-        return 1
-    router = _make_router(enable_deterministic=not args.no_deterministic)
-    decision = router.decide(
-        query,
-        engine_override=args.engine,
-        model_override=args.model,
-        allow_deterministic=not args.no_deterministic,
-    )
-
-    if decision.tier == "deterministic":
-        t0 = time.perf_counter()
-        cmd = match_command(
-            query,
-            execute=True,
-            repo_dir=_repo_dir(),
-            timezone=os.environ.get("JARVIS_TIMEZONE", "Asia/Jakarta"),
-        )
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        if cmd is not None:
-            if not args.quiet_badge:
-                print(_format_badge(decision, elapsed_ms))
-            print(cmd.response)
-            return 0
-
-    system_prompt = _build_system_prompt()
-    clean_query = strip_route_prefix(query)
-    messages = [
-        Message(role=Role.SYSTEM, content=system_prompt),
-        Message(role=Role.USER, content=clean_query),
-    ]
+def _speak_safely(tts: TrilingualTTS, text: str, *, language: str = "auto", show_badge: bool = True) -> None:
     try:
-        answer, elapsed_ms = _call_llm(decision, messages)
+        backend, lang, voice = tts.speak(text, language=language)
+        if show_badge and backend != "none":
+            print(f"[TTS · {backend} · {lang} · {voice}]")
     except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if not args.quiet_badge:
-        print(_format_badge(decision, elapsed_ms))
-    print(answer)
-    return 0
-
-
-_MODE_ALIASES: dict[str, str] = {
-    "auto": "auto",
-    "ollama": "ollama",
-    "local": "ollama",
-    "lokal": "ollama",
-    "classai": "classai",
-    "cloud": "classai",
-}
+        print(f"[TTS warning: {exc}]", file=sys.stderr)
 
 
 def _handle_chat_slash_command(
@@ -211,10 +148,12 @@ def _handle_chat_slash_command(
     mode: str,
     model_override: Optional[str],
     router: HybridRouter,
-) -> tuple[bool, str, Optional[str], Optional[str]]:
-    """Handle ``/mode`` and ``/model`` chat slash commands.
+    lang: str = "auto",
+    speak_enabled: bool = False,
+) -> tuple[bool, str, Optional[str], str, bool, Optional[str]]:
+    """Handle ``/mode``, ``/model``, ``/lang``, and ``/speak`` chat slash commands.
 
-    Returns ``(handled, new_mode, new_model_override, reply_text)``.
+    Returns ``(handled, new_mode, new_model_override, new_lang, new_speak, reply_text)``.
     """
     if user_input == "/mode" or user_input.startswith("/mode "):
         parts = user_input.split(None, 1)
@@ -226,6 +165,8 @@ def _handle_chat_slash_command(
                 True,
                 mode,
                 model_override,
+                lang,
+                speak_enabled,
                 f"Mode aktif: '{mode}' (model: {active}). Pilihan: /mode auto | ollama | classai",
             )
         raw_mode = parts[1].strip().lower()
@@ -236,9 +177,11 @@ def _handle_chat_slash_command(
                 True,
                 normalized,
                 None,
+                lang,
+                speak_enabled,
                 f"Mode routing diubah ke '{normalized}' (model aktif: {active}, override di-reset).",
             )
-        return (True, mode, model_override, "Mode valid: auto, ollama, classai.")
+        return (True, mode, model_override, lang, speak_enabled, "Mode valid: auto, ollama, classai.")
 
     if user_input == "/model" or user_input.startswith("/model "):
         parts = user_input.split(None, 1)
@@ -248,6 +191,8 @@ def _handle_chat_slash_command(
                 True,
                 mode,
                 None,
+                lang,
+                speak_enabled,
                 f"Model override di-reset ke default (mode '{mode}', lokal: {router.local_model}, cloud: {router.cloud_model}, aktif: {active}).",
             )
         arg = parts[1].strip()
@@ -257,24 +202,244 @@ def _handle_chat_slash_command(
                 True,
                 mode_alias,
                 None,
+                lang,
+                speak_enabled,
                 f"'{arg}' adalah nama engine/mode, bukan nama model. Mode routing diubah ke '{mode_alias}' (model override di-reset). "
                 f"Gunakan '/model <nama-model>' misal '/model {router.local_model}' atau '/model {router.cloud_model}'.",
             )
-        return (True, mode, arg, f"Model override diset ke '{arg}'.")
+        return (True, mode, arg, lang, speak_enabled, f"Model override diset ke '{arg}'.")
 
-    return (False, mode, model_override, None)
+    if user_input == "/lang" or user_input.startswith("/lang "):
+        parts = user_input.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            return (
+                True,
+                mode,
+                model_override,
+                lang,
+                speak_enabled,
+                f"Bahasa aktif: '{lang}'. Pilihan: /lang auto | id | en | ja",
+            )
+        new_lang = parts[1].strip().lower()
+        if new_lang in ("auto", *SUPPORTED_LANGUAGES):
+            return (
+                True,
+                mode,
+                model_override,
+                new_lang,
+                speak_enabled,
+                f"Bahasa ANDY diubah ke '{new_lang}'.",
+            )
+        return (True, mode, model_override, lang, speak_enabled, "Bahasa valid: auto, id, en, ja.")
+
+    if user_input == "/speak" or user_input.startswith("/speak "):
+        parts = user_input.split(None, 1)
+        arg = parts[1].strip().lower() if len(parts) > 1 else ""
+        if arg in ("on", "true", "1", "aktif"):
+            return (True, mode, model_override, lang, True, "Output suara (TTS) diaktifkan.")
+        if arg in ("off", "false", "0", "mati"):
+            return (True, mode, model_override, lang, False, "Output suara (TTS) dinonaktifkan.")
+        state = "ON" if speak_enabled else "OFF"
+        return (True, mode, model_override, lang, speak_enabled, f"Output suara saat ini: {state}. Gunakan '/speak on' atau '/speak off'.")
+
+    return (False, mode, model_override, lang, speak_enabled, None)
+
+
+def _cmd_status(_args: argparse.Namespace) -> int:
+    ollama_host = os.environ.get("LOCAL_OLLAMA_HOST", "http://localhost:11434")
+    local_model = os.environ.get("LOCAL_OLLAMA_MODEL", "qwen2.5:3b")
+    classai_url = os.environ.get("CLASSAI_BASE_URL", "https://router.classai.id/v1")
+    classai_model = os.environ.get("CLASSAI_MODEL", "claude-sonnet-5.5")
+    classai_key_set = bool(os.environ.get("CLASSAI_API_KEY", "").strip())
+    routing_mode = os.environ.get("ANDY_ROUTING_MODE", "auto")
+    active_lang = os.environ.get("ANDY_LANGUAGE", "auto")
+    stt_model = os.environ.get("ANDY_STT_MODEL", "small")
+    tts = TrilingualTTS()
+    deps = voice_dependency_status()
+    persona = _default_persona_path()
+
+    models = _list_ollama_models(ollama_host)
+    print("ANDY (Assistant Neural Digital Yourself) — Status")
+    print("=" * 56)
+    print(f"Mode routing : {routing_mode}")
+    print(f"Bahasa       : {active_lang} (supported: id, en, ja)")
+    print(f"Persona      : {persona} ({'OK' if persona.is_file() else 'MISSING'})")
+    if models is None:
+        print(f"Ollama lokal : OFFLINE ({ollama_host})")
+    else:
+        shown = ", ".join(models) if models else "(belum ada model)"
+        print(f"Ollama lokal : ONLINE ({ollama_host})")
+        print(f"Model lokal  : target={local_model} | terpasang=[{shown}]")
+    print(f"ClassAI URL  : {classai_url}")
+    print(f"ClassAI Key  : {'TERISI' if classai_key_set else 'KOSONG (isi configs/stive/.env.local)'}")
+    print(f"Model cloud  : {classai_model}")
+    print("-" * 56)
+    print(f"STT lokal    : faster-whisper={deps['faster_whisper']} | model={stt_model}")
+    print(f"Audio IO     : sounddevice={deps['sounddevice']} | soundfile={deps['soundfile']} | afplay={deps['afplay']} | say={deps['say']}")
+    print(
+        f"TTS ({tts.backend})  : edge_tts={deps['edge_tts']} | "
+        f"id={tts.voices['id']} | en={tts.voices['en']} | ja={tts.voices['ja']}"
+    )
+    return 0
+
+
+def _cmd_route(args: argparse.Namespace) -> int:
+    query = " ".join(args.prompt).strip()
+    router = _make_router(enable_deterministic=not args.no_deterministic)
+    lang = detect_language(query, preferred=args.lang or os.environ.get("ANDY_LANGUAGE", "auto"))
+    decision = router.decide(
+        query,
+        engine_override=args.engine,
+        model_override=args.model,
+        allow_deterministic=not args.no_deterministic,
+    )
+    print(f"Tier   : {decision.tier}")
+    print(f"Engine : {decision.engine}")
+    print(f"Model  : {decision.model}")
+    print(f"Bahasa : {lang}")
+    print(f"Skor   : {decision.complexity_score:.2f}")
+    print(f"Alasan : {decision.reason}")
+    return 0
+
+
+def _process_single_turn(
+    query: str,
+    *,
+    router: HybridRouter,
+    tts: TrilingualTTS,
+    mode: Optional[str],
+    model_override: Optional[str],
+    lang_pref: str,
+    speak_enabled: bool,
+    no_deterministic: bool,
+    quiet_badge: bool,
+    history: Optional[List[Message]] = None,
+    prefix_output: str = "",
+) -> int:
+    decision = router.decide(
+        query,
+        engine_override=mode if mode not in (None, "", "auto") else None,
+        model_override=model_override,
+        allow_deterministic=not no_deterministic,
+    )
+    tz = os.environ.get("JARVIS_TIMEZONE", "Asia/Jakarta")
+
+    if decision.tier == "deterministic":
+        t0 = time.perf_counter()
+        cmd = match_command(
+            query,
+            execute=True,
+            repo_dir=_repo_dir(),
+            timezone=tz,
+            language=lang_pref,
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        if cmd is not None:
+            if not quiet_badge:
+                print(_format_badge(decision, elapsed_ms))
+            print(f"{prefix_output}{cmd.response}")
+            if speak_enabled:
+                _speak_safely(tts, cmd.response, language=cmd.language, show_badge=not quiet_badge)
+            return 0
+
+    clean_query = strip_route_prefix(query)
+    reply_lang = detect_language(clean_query, preferred=lang_pref)
+
+    if history is not None:
+        if history and history[0].role == Role.SYSTEM:
+            history[0] = Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))
+        history.append(Message(role=Role.USER, content=clean_query))
+        msgs: Sequence[Message] = history
+    else:
+        msgs = [
+            Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref)),
+            Message(role=Role.USER, content=clean_query),
+        ]
+
+    try:
+        answer, elapsed_ms = _call_llm(decision, msgs)
+    except Exception as exc:
+        if history is not None:
+            history.pop()
+        print(f"{prefix_output}Maaf Bos, terjadi kendala: {exc}", file=sys.stderr)
+        return 1
+
+    if history is not None:
+        history.append(Message(role=Role.ASSISTANT, content=answer))
+
+    if not quiet_badge:
+        print(_format_badge(decision, elapsed_ms))
+    print(f"{prefix_output}{answer}")
+    if speak_enabled:
+        _speak_safely(tts, answer, language=detect_language(answer, preferred=reply_lang), show_badge=not quiet_badge)
+    return 0
+
+
+def _cmd_ask(args: argparse.Namespace) -> int:
+    query = " ".join(args.prompt).strip()
+    if not query:
+        print("Error: pertanyaan kosong.", file=sys.stderr)
+        return 1
+    router = _make_router(enable_deterministic=not args.no_deterministic)
+    tts = TrilingualTTS()
+    lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
+    return _process_single_turn(
+        query,
+        router=router,
+        tts=tts,
+        mode=args.engine,
+        model_override=args.model,
+        lang_pref=lang_pref,
+        speak_enabled=bool(args.speak),
+        no_deterministic=bool(args.no_deterministic),
+        quiet_badge=bool(args.quiet_badge),
+    )
+
+
+def _cmd_speak(args: argparse.Namespace) -> int:
+    text = " ".join(args.text).strip()
+    if not text:
+        print("Error: teks kosong.", file=sys.stderr)
+        return 1
+    tts = TrilingualTTS()
+    lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
+    if args.out:
+        resolved_lang, voice = tts.synthesize_to_file(text, language=lang_pref, out_path=Path(args.out))
+        print(f"[TTS · saved · {resolved_lang} · {voice}] {args.out}")
+        return 0
+    backend, resolved_lang, voice = tts.speak(text, language=lang_pref)
+    print(f"[TTS · {backend} · {resolved_lang} · {voice}]")
+    return 0
+
+
+def _cmd_transcribe(args: argparse.Namespace) -> int:
+    audio_path = Path(args.audio_file)
+    if not audio_path.is_file():
+        print(f"Error: file audio tidak ditemukan: {audio_path}", file=sys.stderr)
+        return 1
+    stt = TrilingualSTT()
+    lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
+    result = stt.transcribe_file(audio_path, language=lang_pref)
+    print(f"[STT · {result.language} · p={result.probability:.2f}] {result.text}")
+    return 0
 
 
 def _cmd_chat(args: argparse.Namespace) -> int:
     router = _make_router(enable_deterministic=not args.no_deterministic)
+    tts = TrilingualTTS()
     mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
     model_override: Optional[str] = args.model
-    history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt())]
-    tz = os.environ.get("JARVIS_TIMEZONE", "Asia/Jakarta")
+    lang_pref = (args.lang or os.environ.get("ANDY_LANGUAGE", "auto")).lower()
+    speak_enabled = bool(args.speak)
+    history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
 
     print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
-    print("  '/mode auto|ollama|classai', '/model <nama-model>' (atau '/model reset').")
-    print(f"Mode aktif: {mode} | lokal: {router.local_model} | cloud: {router.cloud_model}")
+    print("  '/mode auto|ollama|classai', '/model <nama-model>' ('/model reset'),")
+    print("  '/lang auto|id|en|ja', '/speak on|off'.")
+    print(
+        f"Mode aktif: {mode} | bahasa: {lang_pref} | suara: {'ON' if speak_enabled else 'OFF'} | "
+        f"lokal: {router.local_model} | cloud: {router.cloud_model}"
+    )
     print("-" * 60)
 
     while True:
@@ -290,67 +455,164 @@ def _cmd_chat(args: argparse.Namespace) -> int:
             print("ANDY > Sampai jumpa, Bos.")
             return 0
         if user_input == "/clear":
-            history = [Message(role=Role.SYSTEM, content=_build_system_prompt())]
+            history = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
             print("ANDY > Riwayat percakapan sudah dibersihkan, Bos.")
             continue
         if user_input == "/status":
             _cmd_status(args)
             continue
-        handled, mode, model_override, reply = _handle_chat_slash_command(
+        handled, mode, model_override, lang_pref, speak_enabled, reply = _handle_chat_slash_command(
             user_input,
             mode=mode,
             model_override=model_override,
             router=router,
+            lang=lang_pref,
+            speak_enabled=speak_enabled,
         )
         if handled:
             if reply:
                 print(f"ANDY > {reply}")
             continue
 
-        decision = router.decide(
+        _process_single_turn(
             user_input,
-            engine_override=mode if mode != "auto" else None,
+            router=router,
+            tts=tts,
+            mode=mode,
             model_override=model_override,
-            allow_deterministic=not args.no_deterministic,
+            lang_pref=lang_pref,
+            speak_enabled=speak_enabled,
+            no_deterministic=bool(args.no_deterministic),
+            quiet_badge=bool(args.quiet_badge),
+            history=history,
+            prefix_output="ANDY > ",
         )
 
-        if decision.tier == "deterministic":
-            t0 = time.perf_counter()
-            cmd = match_command(user_input, execute=True, repo_dir=_repo_dir(), timezone=tz)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            if cmd is not None:
-                if not args.quiet_badge:
-                    print(_format_badge(decision, elapsed_ms))
-                print(f"ANDY > {cmd.response}")
-                continue
 
-        clean_input = strip_route_prefix(user_input)
-        history.append(Message(role=Role.USER, content=clean_input))
+def _cmd_voice(args: argparse.Namespace) -> int:
+    deps = voice_dependency_status()
+    if not (deps["faster_whisper"] and deps["sounddevice"] and deps["soundfile"]):
+        print(
+            "Error: paket voice belum lengkap. Jalankan './scripts/stive_hybrid.sh install-voice'.",
+            file=sys.stderr,
+        )
+        return 1
+
+    router = _make_router(enable_deterministic=not args.no_deterministic)
+    tts = TrilingualTTS()
+    stt = TrilingualSTT()
+    mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
+    model_override: Optional[str] = args.model
+    lang_pref = (args.lang or os.environ.get("ANDY_LANGUAGE", "auto")).lower()
+    history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
+
+    print("ANDY Voice Mode (ID · EN · JA) — Push-to-Talk")
+    print("=" * 56)
+    print("Tekan [Enter] untuk mulai bicara (berhenti otomatis saat hening),")
+    print("atau ketik teks / slash command ('/lang auto|id|en|ja', '/mode ...', '/exit').")
+    print(f"STT: faster-whisper/{stt.model_size} | bahasa: {lang_pref} | mode: {mode}")
+    print("-" * 56)
+
+    while True:
         try:
-            answer, elapsed_ms = _call_llm(decision, history)
-        except Exception as exc:
-            history.pop()
-            print(f"ANDY > Maaf Bos, terjadi kendala: {exc}")
+            typed = input("[Enter = Bicara | ketik teks] > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nANDY > Sampai jumpa, Bos.")
+            return 0
+
+        if typed in ("/exit", "/quit", "keluar"):
+            print("ANDY > Sampai jumpa, Bos.")
+            return 0
+        if typed == "/clear":
+            history = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
+            print("ANDY > Riwayat percakapan sudah dibersihkan, Bos.")
             continue
-        history.append(Message(role=Role.ASSISTANT, content=answer))
-        if not args.quiet_badge:
-            print(_format_badge(decision, elapsed_ms))
-        print(f"ANDY > {answer}")
+        if typed == "/status":
+            _cmd_status(args)
+            continue
+        if typed:
+            handled, mode, model_override, lang_pref, _spk, reply = _handle_chat_slash_command(
+                typed,
+                mode=mode,
+                model_override=model_override,
+                router=router,
+                lang=lang_pref,
+                speak_enabled=True,
+            )
+            if handled:
+                if reply:
+                    print(f"ANDY > {reply}")
+                continue
+            _process_single_turn(
+                typed,
+                router=router,
+                tts=tts,
+                mode=mode,
+                model_override=model_override,
+                lang_pref=lang_pref,
+                speak_enabled=True,
+                no_deterministic=bool(args.no_deterministic),
+                quiet_badge=bool(args.quiet_badge),
+                history=history,
+                prefix_output="ANDY > ",
+            )
+            continue
+
+        tmp_wav: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                tmp_wav = Path(tf.name)
+            print("🎙️  Mendengarkan... (berhenti otomatis saat hening)")
+            captured = record_until_silence(tmp_wav)
+            if not captured:
+                print("ANDY > Tidak ada suara terdeteksi.")
+                continue
+            t0 = time.perf_counter()
+            res = stt.transcribe_file(tmp_wav, language=lang_pref)
+            stt_ms = (time.perf_counter() - t0) * 1000.0
+        except Exception as exc:
+            print(f"ANDY > Kendala mikrofon/STT: {exc}", file=sys.stderr)
+            continue
+        finally:
+            if tmp_wav is not None:
+                tmp_wav.unlink(missing_ok=True)
+
+        if not res.text:
+            print("ANDY > Suara kurang jelas, silakan ulangi.")
+            continue
+
+        print(f"Anda [{res.language} · {stt_ms:.0f} ms] > {res.text}")
+        effective_lang = lang_pref if lang_pref in SUPPORTED_LANGUAGES else res.language
+        _process_single_turn(
+            res.text,
+            router=router,
+            tts=tts,
+            mode=mode,
+            model_override=model_override,
+            lang_pref=effective_lang,
+            speak_enabled=True,
+            no_deterministic=bool(args.no_deterministic),
+            quiet_badge=bool(args.quiet_badge),
+            history=history,
+            prefix_output="ANDY > ",
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="andy",
-        description="ANDY (Assistant Neural Digital Yourself) — Hybrid CLI di atas OpenJarvis",
+        description="ANDY (Assistant Neural Digital Yourself) — Hybrid & Trilingual CLI",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_status = sub.add_parser("status", help="Tampilkan status Ollama, ClassAI, dan persona ANDY")
+    p_status = sub.add_parser("status", help="Tampilkan status Ollama, ClassAI, Voice, dan persona ANDY")
     p_status.set_defaults(func=_cmd_status)
 
     def _add_common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--engine", default=None, help="auto | ollama | classai")
         p.add_argument("--model", default=None, help="Override nama model")
+        p.add_argument("--lang", default=None, help="auto | id | en | ja")
+        p.add_argument("--speak", action="store_true", help="Bacakan jawaban ANDY dengan TTS")
         p.add_argument("--no-deterministic", action="store_true", help="Lewati router perintah cepat")
         p.add_argument("--quiet-badge", action="store_true", help="Sembunyikan badge tier/model")
 
@@ -367,6 +629,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_chat = sub.add_parser("chat", help="Mulai sesi obrolan interaktif dengan ANDY")
     _add_common(p_chat)
     p_chat.set_defaults(func=_cmd_chat)
+
+    p_voice = sub.add_parser("voice", help="Mulai sesi suara Push-to-Talk (ID/EN/JA)")
+    _add_common(p_voice)
+    p_voice.set_defaults(func=_cmd_voice)
+
+    p_speak = sub.add_parser("speak", help="Tes TTS langsung (ID/EN/JA)")
+    p_speak.add_argument("--lang", default=None, help="auto | id | en | ja")
+    p_speak.add_argument("--out", default=None, help="Simpan hasil audio MP3 ke path ini")
+    p_speak.add_argument("text", nargs="+", help="Teks yang akan dibacakan")
+    p_speak.set_defaults(func=_cmd_speak)
+
+    p_tr = sub.add_parser("transcribe", help="Transkripsi file audio dengan faster-whisper")
+    p_tr.add_argument("--lang", default=None, help="auto | id | en | ja")
+    p_tr.add_argument("audio_file", help="Path ke file audio (.wav/.mp3/.m4a)")
+    p_tr.set_defaults(func=_cmd_transcribe)
 
     return parser
 

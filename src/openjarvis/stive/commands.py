@@ -1,7 +1,7 @@
-"""Tier 0 deterministic command router for ANDY (zero LLM tokens).
+"""Tier 0 deterministic command router for ANDY (ID / EN / JA, zero LLM tokens).
 
-Handles safe, common Indonesian and bilingual macOS queries directly via
-``subprocess.run(..., shell=False)`` and an explicit application allowlist.
+Handles safe, common Indonesian, English, and Japanese macOS queries directly
+via ``subprocess.run(..., shell=False)`` and an allowlist / installed-app check.
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 import psutil
+
+from openjarvis.stive.voice import detect_language
 
 _MAX_COMMAND_CHARS = 120
 
@@ -46,19 +48,36 @@ _INDONESIAN_MONTHS = {
     12: "Desember",
 }
 
+_JAPANESE_DAYS = {
+    0: "月",
+    1: "火",
+    2: "水",
+    3: "木",
+    4: "金",
+    5: "土",
+    6: "日",
+}
+
 _MACOS_APPS: dict[str, str] = {
     "safari": "Safari",
+    "サファリ": "Safari",
     "chrome": "Google Chrome",
     "google chrome": "Google Chrome",
+    "クローム": "Google Chrome",
     "finder": "Finder",
+    "ファインダー": "Finder",
     "terminal": "Terminal",
+    "ターミナル": "Terminal",
     "notes": "Notes",
     "catatan": "Notes",
+    "メモ": "Notes",
     "calendar": "Calendar",
     "kalender": "Calendar",
+    "カレンダー": "Calendar",
     "spotify": "Spotify",
     "calculator": "Calculator",
     "kalkulator": "Calculator",
+    "電卓": "Calculator",
     "vscode": "Visual Studio Code",
     "vs code": "Visual Studio Code",
     "code": "Visual Studio Code",
@@ -68,7 +87,11 @@ _MACOS_APPS: dict[str, str] = {
     "musik": "Music",
     "apple music": "Music",
     "itunes": "Music",
+    "音楽": "Music",
+    "ミュージック": "Music",
+    "アップルミュージック": "Music",
     "mail": "Mail",
+    "メール": "Mail",
     "messages": "Messages",
     "pesan": "Messages",
     "photos": "Photos",
@@ -94,6 +117,7 @@ _MACOS_APPS: dict[str, str] = {
     "settings": "System Settings",
     "pengaturan": "System Settings",
     "system settings": "System Settings",
+    "設定": "System Settings",
 }
 
 _SAFE_APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9 ._-]{1,40}$", re.IGNORECASE)
@@ -104,66 +128,89 @@ _MACOS_APP_DIRS = (
     Path.home() / "Applications",
 )
 
+# ── Intent regexes (ID / EN / JA) ──────────────────────────────────────────
+
 _TIME_RE = re.compile(
-    r"^(?:halo\s+andy[,!\s]+|andy[,!\s]+)?"
-    r"(?:jam\s+berapa|pukul\s+berapa|tanggal\s+berapa|hari\s+apa(?:\s+sekarang)?|sekarang\s+jam\s+berapa)"
-    r"(?:\s+sekarang|\s+hari\s+ini)?[\s?!.]*$",
+    r"^(?:(?:halo|hey|hi)\s+andy[,!\s]+|andy[,!\s]+)?"
+    r"(?:jam\s+berapa|pukul\s+berapa|tanggal\s+berapa|hari\s+apa(?:\s+sekarang)?|sekarang\s+jam\s+berapa|"
+    r"what\s+time(?:\s+is\s+it)?|what(?:'s|\s+is)\s+the\s+date|what\s+day\s+is\s+it(?:\s+today)?|current\s+time|"
+    r"今何時(?:ですか)?|いまなんじ(?:ですか)?|今日は何日(?:ですか)?|日付を教えて)"
+    r"(?:\s+sekarang|\s+hari\s+ini|\s+now|\s+today)?[\s?!.。？]*$",
     re.IGNORECASE,
 )
 
 _STATUS_RE = re.compile(
-    r"^(?:halo\s+andy[,!\s]+|andy[,!\s]+)?"
+    r"^(?:(?:halo|hey|hi)\s+andy[,!\s]+|andy[,!\s]+)?"
     r"(?:cek\s+)?(?:status\s+(?:mac|macbook|sistem|system|laptop)|baterai|cek\s+baterai|"
     r"cek\s+ram|ram\s+sekarang|cek\s+memori|memori\s+sekarang|"
-    r"cek\s+disk|cek\s+storage|sisa\s+ssd|sisa\s+storage|cek\s+ssd)"
-    r"(?:\s+sekarang)?[\s?!.]*$",
+    r"cek\s+disk|cek\s+storage|sisa\s+ssd|sisa\s+storage|cek\s+ssd|"
+    r"(?:check\s+)?(?:mac|macbook|system)\s+status|(?:check\s+)?battery(?:\s+status)?|"
+    r"(?:check\s+)?(?:ram|memory|disk|storage)(?:\s+status)?|"
+    r"ステータス確認|マックのステータス|システムステータス|バッテリー確認|メモリ確認|ストレージ確認)"
+    r"(?:\s+sekarang|\s+now)?[\s?!.。？]*$",
     re.IGNORECASE,
 )
 
 _IP_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:cek\s+ip|ip\s+lokal|alamat\s+ip|ip\s+address(?:\s+lokal)?)"
-    r"(?:\s+saya|\s+mac|\s+sekarang)?[\s?!.]*$",
+    r"^(?:andy[,!\s]+)?(?:cek\s+ip|ip\s+lokal|alamat\s+ip|ip\s+address(?:\s+lokal)?|"
+    r"check\s+ip|local\s+ip|what(?:'s|\s+is)\s+my\s+ip|"
+    r"ローカルip|ipアドレス(?:を教えて)?)"
+    r"(?:\s+saya|\s+mac|\s+sekarang|\s+now)?[\s?!.。？]*$",
     re.IGNORECASE,
 )
 
 _MUTE_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:mute|bisukan(?:\s+suara|\s+audio)?|matikan\s+suara)[\s!.?]*$",
+    r"^(?:andy[,!\s]+)?(?:mute|bisukan(?:\s+suara|\s+audio)?|matikan\s+suara|"
+    r"mute\s+audio|ミュート(?:にして)?)[\s!.?。]*$",
     re.IGNORECASE,
 )
 
 _UNMUTE_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:unmute|nyalakan\s+suara|aktifkan\s+suara)[\s!.?]*$",
+    r"^(?:andy[,!\s]+)?(?:unmute|nyalakan\s+suara|aktifkan\s+suara|"
+    r"unmute\s+audio|ミュート解除(?:して)?)[\s!.?。]*$",
     re.IGNORECASE,
 )
 
 _VOL_SET_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:set\s+|atur\s+)?volume(?:\s+ke)?\s+(\d{1,3})\s*%?[\s!.?]*$",
+    r"^(?:andy[,!\s]+)?(?:(?:set\s+|atur\s+)?volume(?:\s+ke|\s+to)?\s+(\d{1,3})\s*%?|"
+    r"音量(?:を)?(\d{1,3})(?:%|％)?(?:にして)?)[\s!.?。]*$",
     re.IGNORECASE,
 )
 
 _VOL_UP_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:naikkan\s+volume|volume\s+naik|besarkan\s+suara|volume\s+up)[\s!.?]*$",
+    r"^(?:andy[,!\s]+)?(?:naikkan\s+volume|volume\s+naik|besarkan\s+suara|"
+    r"volume\s+up|increase\s+volume|turn\s+up\s+(?:the\s+)?volume|"
+    r"音量を上げて|音量上げて|音量を上げる)[\s!.?。]*$",
     re.IGNORECASE,
 )
 
 _VOL_DOWN_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:turunkan\s+volume|volume\s+turun|kecilkan\s+suara|volume\s+down)[\s!.?]*$",
+    r"^(?:andy[,!\s]+)?(?:turunkan\s+volume|volume\s+turun|kecilkan\s+suara|"
+    r"volume\s+down|decrease\s+volume|turn\s+down\s+(?:the\s+)?volume|"
+    r"音量を下げて|音量下げて|音量を下げる)[\s!.?。]*$",
     re.IGNORECASE,
 )
 
 _OPEN_APP_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:buka|bukakan|open)\s+(?:aplikasi\s+)?([a-zA-Z0-9 ._-]{2,30})[\s!.?]*$",
+    r"^(?:andy[,!\s]+)?(?:buka|bukakan|open)\s+(?:aplikasi\s+|app\s+)?([a-zA-Z0-9 ._-]{2,30})[\s!.?]*$",
+    re.IGNORECASE,
+)
+
+_OPEN_APP_JA_RE = re.compile(
+    r"^(?:andy[,、\s]+)?([^\s。！!？?]{1,20}?)(?:を)?開いて(?:ください)?[。！!]*$",
     re.IGNORECASE,
 )
 
 _GIT_STATUS_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:cek\s+update\s+openjarvis|status\s+git|cek\s+upstream|cek\s+update\s+upstream)"
-    r"[\s?!.]*$",
+    r"^(?:andy[,!\s]+)?(?:cek\s+update\s+openjarvis|status\s+git|cek\s+upstream|cek\s+update\s+upstream|"
+    r"check\s+openjarvis\s+update|git\s+status|check\s+upstream|"
+    r"アップデート確認|gitステータス)[\s?!.。？]*$",
     re.IGNORECASE,
 )
 
 _HELP_RE = re.compile(
-    r"^(?:andy[,!\s]+)?(?:bantuan|help\s+andy|daftar\s+perintah|perintah\s+cepat|apa\s+perintah\s+cepat)[\s?!.]*$",
+    r"^(?:andy[,!\s]+)?(?:bantuan|help(?:\s+andy)?|commands|daftar\s+perintah|perintah\s+cepat|"
+    r"apa\s+perintah\s+cepat|ヘルプ|コマンド一覧)[\s?!.。？]*$",
     re.IGNORECASE,
 )
 
@@ -175,6 +222,7 @@ class CommandResult:
     handled: bool
     command_name: str
     response: str
+    language: str = "id"
 
 
 def _run_safe(cmd: list[str], *, cwd: Path | None = None, timeout: float = 5.0) -> tuple[int, str]:
@@ -193,32 +241,35 @@ def _run_safe(cmd: list[str], *, cwd: Path | None = None, timeout: float = 5.0) 
         return 1, str(exc)
 
 
-def _format_indonesian_datetime(tz_name: str) -> str:
+def _format_datetime(tz_name: str, lang: str) -> str:
     try:
         tz = ZoneInfo(tz_name)
     except Exception:
         tz = ZoneInfo("Asia/Jakarta")
         tz_name = "Asia/Jakarta"
     now = datetime.now(tz)
+    tz_label = "WIB" if tz_name == "Asia/Jakarta" else tz_name
+    if lang == "en":
+        return f"It is {now.strftime('%A, %d %B %Y, %H:%M:%S')} {tz_label}, Sir."
+    if lang == "ja":
+        day_ja = _JAPANESE_DAYS[now.weekday()]
+        return f"現在 {now.year}年{now.month}月{now.day}日（{day_ja}）{now:%H:%M:%S} {tz_label} です。"
     hari = _INDONESIAN_DAYS[now.weekday()]
     bulan = _INDONESIAN_MONTHS[now.month]
-    tz_label = "WIB" if tz_name == "Asia/Jakarta" else tz_name
     return f"Sekarang hari {hari}, {now.day} {bulan} {now.year} pukul {now:%H:%M:%S} {tz_label}, Bos."
 
 
 def _read_battery_summary() -> str:
     if platform.system() != "Darwin":
-        return "Info baterai hanya didukung pada macOS."
+        return "N/A"
     rc, out = _run_safe(["pmset", "-g", "batt"])
     if rc != 0 or not out:
-        return "Baterai tidak terbaca saat ini."
+        return "N/A"
     lines = [line.strip() for line in out.splitlines() if line.strip()]
-    if len(lines) >= 2:
-        return lines[1]
-    return lines[0]
+    return lines[1] if len(lines) >= 2 else lines[0]
 
 
-def _get_system_status() -> str:
+def _get_system_status(lang: str) -> str:
     vm = psutil.virtual_memory()
     cpu = psutil.cpu_percent(interval=0.1)
     disk = shutil.disk_usage("/")
@@ -228,6 +279,22 @@ def _get_system_status() -> str:
     disk_free = disk.free / gb
     disk_total = disk.total / gb
     batt = _read_battery_summary()
+    if lang == "en":
+        return (
+            "Current MacBook status, Sir:\n"
+            f"- CPU    : {cpu:.1f}%\n"
+            f"- RAM    : {ram_used:.1f} / {ram_total:.1f} GB used ({vm.percent:.0f}%)\n"
+            f"- SSD    : {disk_free:.1f} GB free of {disk_total:.1f} GB\n"
+            f"- Battery: {batt}"
+        )
+    if lang == "ja":
+        return (
+            "現在のMacBookステータスです：\n"
+            f"- CPU      : {cpu:.1f}%\n"
+            f"- メモリ   : {ram_used:.1f} / {ram_total:.1f} GB 使用中 ({vm.percent:.0f}%)\n"
+            f"- SSD      : 空き {disk_free:.1f} GB / {disk_total:.1f} GB\n"
+            f"- バッテリー: {batt}"
+        )
     return (
         "Laporan status MacBook saat ini, Bos:\n"
         f"- CPU    : {cpu:.1f}%\n"
@@ -237,18 +304,33 @@ def _get_system_status() -> str:
     )
 
 
-def _get_local_ip() -> str:
+def _get_local_ip(lang: str) -> str:
+    ip = ""
+    iface_label = ""
     if platform.system() == "Darwin":
         for iface in ("en0", "en1"):
             rc, out = _run_safe(["ipconfig", "getifaddr", iface])
             if rc == 0 and out:
-                return f"Alamat IP lokal MacBook ({iface}): {out}"
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.connect(("1.1.1.1", 80))
-            return f"Alamat IP lokal: {sock.getsockname()[0]}"
-    except OSError:
-        return "Maaf Bos, alamat IP lokal tidak bisa dideteksi saat ini."
+                ip = out
+                iface_label = iface
+                break
+    if not ip:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect(("1.1.1.1", 80))
+                ip = sock.getsockname()[0]
+        except OSError:
+            if lang == "en":
+                return "Apologies, Sir. I could not detect the local IP address."
+            if lang == "ja":
+                return "申し訳ありません。ローカルIPアドレスを取得できませんでした。"
+            return "Maaf Bos, alamat IP lokal tidak bisa dideteksi saat ini."
+    suffix = f" ({iface_label})" if iface_label else ""
+    if lang == "en":
+        return f"Local IP address{suffix}: {ip}"
+    if lang == "ja":
+        return f"ローカルIPアドレス{suffix}は {ip} です。"
+    return f"Alamat IP lokal MacBook{suffix}: {ip}"
 
 
 def _get_mac_volume() -> Optional[int]:
@@ -260,22 +342,30 @@ def _get_mac_volume() -> Optional[int]:
     return None
 
 
-def _set_mac_volume(level: int) -> str:
+def _set_mac_volume(level: int, lang: str) -> str:
     clamped = max(0, min(100, int(level)))
     if platform.system() != "Darwin":
-        return "Kontrol volume saat ini hanya tersedia di macOS."
+        return "Volume control is macOS-only."
     rc, err = _run_safe(["osascript", "-e", f"set volume output volume {clamped}"])
     if rc == 0:
+        if lang == "en":
+            return f"Done, Sir. Volume set to {clamped}%."
+        if lang == "ja":
+            return f"承知しました。音量を {clamped}% に設定しました。"
         return f"Siap Bos, volume diatur ke {clamped}%."
     return f"Gagal mengatur volume: {err}"
 
 
-def _set_mac_muted(muted: bool) -> str:
+def _set_mac_muted(muted: bool, lang: str) -> str:
     if platform.system() != "Darwin":
-        return "Kontrol mute saat ini hanya tersedia di macOS."
+        return "Mute control is macOS-only."
     flag = "true" if muted else "false"
     rc, err = _run_safe(["osascript", "-e", f"set volume output muted {flag}"])
     if rc == 0:
+        if lang == "en":
+            return "Audio muted, Sir." if muted else "Audio unmuted, Sir."
+        if lang == "ja":
+            return "オーディオをミュートしました。" if muted else "ミュートを解除しました。"
         return "Siap Bos, audio dibisukan." if muted else "Siap Bos, audio dinyalakan kembali."
     return f"Gagal mengubah status mute: {err}"
 
@@ -298,20 +388,24 @@ def _find_installed_macos_app(raw_name: str) -> Optional[str]:
     return None
 
 
-def _open_allowlisted_app(app_name: str) -> str:
+def _open_allowlisted_app(app_name: str, lang: str) -> str:
     if platform.system() != "Darwin":
-        return f"Perintah membuka aplikasi {app_name} hanya tersedia di macOS."
+        return f"Opening {app_name} is macOS-only."
     rc, err = _run_safe(["open", "-a", app_name])
     if rc == 0:
+        if lang == "en":
+            return f"Right away, Sir. Opening {app_name}."
+        if lang == "ja":
+            return f"承知しました。{app_name} を開きます。"
         return f"Siap Bos, membuka {app_name}."
-    return f"Maaf Bos, gagal membuka {app_name}: {err}"
+    return f"Gagal membuka {app_name}: {err}"
 
 
 def _default_repo_dir() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def _git_upstream_status(repo_dir: Path | None) -> str:
+def _git_upstream_status(repo_dir: Path | None, lang: str) -> str:
     target = repo_dir or _default_repo_dir()
     if not (target / ".git").exists():
         return "Repositori Git OpenJarvis tidak ditemukan."
@@ -321,32 +415,56 @@ def _git_upstream_status(repo_dir: Path | None) -> str:
         cwd=target,
     )
     if rc_status != 0:
-        return f"Gagal membaca status Git: {status_out}"
-    first_line = status_out.splitlines()[0] if status_out else "(kosong)"
+        return f"Git status error: {status_out}"
+    first_line = status_out.splitlines()[0] if status_out else "(empty)"
     if rc_ahead == 0 and behind_out.isdigit():
         behind = int(behind_out)
-        if behind == 0:
-            upstream_note = "Sudah sinkron dengan upstream/main (dari hasil fetch terakhir)."
+        if lang == "en":
+            note = "Up to date with upstream/main." if behind == 0 else f"{behind} new commit(s) on upstream/main."
+        elif lang == "ja":
+            note = "upstream/main と同期済みです。" if behind == 0 else f"upstream/main に {behind} 件の新しいコミットがあります。"
         else:
-            upstream_note = f"Ada {behind} commit baru di upstream/main (jalankan git fetch upstream untuk update terbaru)."
+            note = (
+                "Sudah sinkron dengan upstream/main (dari hasil fetch terakhir)."
+                if behind == 0
+                else f"Ada {behind} commit baru di upstream/main."
+            )
     else:
-        upstream_note = "Remote upstream/main belum tersedia atau belum di-fetch."
-    return f"Status OpenJarvis:\n- Branch: {first_line}\n- Upstream: {upstream_note}"
+        note = "upstream/main belum tersedia / belum di-fetch."
+    return f"Status OpenJarvis:\n- Branch  : {first_line}\n- Upstream: {note}"
 
 
-def _help_text() -> str:
-    apps = ", ".join(sorted(set(_MACOS_APPS.values())))
+def _help_text(lang: str) -> str:
+    if lang == "en":
+        return (
+            "ANDY Tier 0 fast commands (0 LLM tokens):\n"
+            "- Time/Date   : \"what time is it\", \"what is the date\"\n"
+            "- Mac Status  : \"check mac status\", \"check battery\", \"check ram\", \"check disk\"\n"
+            "- Network     : \"check ip\"\n"
+            "- Volume      : \"mute\", \"unmute\", \"volume 40\", \"volume up\", \"volume down\"\n"
+            "- Open apps   : \"open apple music\", \"open chrome\", \"open spotify\", etc.\n"
+            "- Git Upstream: \"check openjarvis update\"\n"
+            "Languages: auto | id | en | ja (slash command: /lang auto|id|en|ja)"
+        )
+    if lang == "ja":
+        return (
+            "ANDY 高速ローカルコマンド（0トークン）：\n"
+            "- 日時       : 「今何時」「今日は何日」\n"
+            "- ステータス : 「ステータス確認」「バッテリー確認」「メモリ確認」\n"
+            "- IPアドレス : 「ローカルIP」\n"
+            "- 音量       : 「ミュート」「ミュート解除」「音量40」「音量を上げて」「音量を下げて」\n"
+            "- アプリ起動 : 「音楽を開いて」「クロームを開いて」「サファリを開いて」\n"
+            "- Git更新    : 「アップデート確認」"
+        )
     return (
-        "Perintah cepat deterministik ANDY (0 token LLM):\n"
-        "- Waktu/Tanggal : \"jam berapa sekarang\", \"tanggal berapa\"\n"
-        "- Status MacBook: \"cek status mac\", \"cek baterai\", \"cek ram\", \"sisa ssd\"\n"
-        "- Jaringan      : \"cek ip\"\n"
-        "- Volume macOS  : \"mute\", \"unmute\", \"volume 40\", \"naikkan volume\", \"turunkan volume\"\n"
-        f"- Buka aplikasi : \"buka <app>\" ({apps})\n"
-        "- Git Upstream  : \"cek update openjarvis\", \"status git\"\n"
-        "\nPrefix manual hybrid routing:\n"
-        "- \"@local <pertanyaan>\"  → paksa Ollama lokal\n"
-        "- \"@cloud <pertanyaan>\"  → paksa ClassAI Router cloud"
+        "Perintah cepat deterministik ANDY (0 token LLM — ID/EN/JA):\n"
+        "- Waktu/Tanggal : \"jam berapa\", \"what time is it\", \"今何時\"\n"
+        "- Status MacBook: \"cek status mac\", \"check mac status\", \"ステータス確認\"\n"
+        "- Jaringan      : \"cek ip\", \"check ip\", \"ローカルIP\"\n"
+        "- Volume macOS  : \"mute\", \"unmute\", \"volume 40\", \"音量40\"\n"
+        "- Buka aplikasi : \"buka apple music\", \"open chrome\", \"音楽を開いて\"\n"
+        "- Git Upstream  : \"cek update openjarvis\", \"check openjarvis update\"\n"
+        "\nSlash command chat: /mode auto|ollama|classai · /model <nama> · /lang auto|id|en|ja · /speak on|off"
     )
 
 
@@ -356,62 +474,60 @@ def match_command(
     execute: bool = True,
     repo_dir: Path | None = None,
     timezone: str = "Asia/Jakarta",
+    language: str = "auto",
 ) -> Optional[CommandResult]:
-    """Match (and optionally execute) a safe deterministic Indonesian command.
-
-    Returns ``None`` when the query should be handled by an LLM instead.
-    """
+    """Match (and optionally execute) a safe deterministic ID/EN/JA command."""
     text = (query or "").strip()
     if not text or len(text) > _MAX_COMMAND_CHARS:
         return None
 
-    # Ignore explicit @local / @cloud routing overrides here so router handles them.
     if re.match(r"^@(?:local|lokal|cloud|classai)\s+", text, re.IGNORECASE):
         return None
 
+    lang = detect_language(text, preferred=language)
+
     if _TIME_RE.match(text):
-        msg = _format_indonesian_datetime(timezone) if execute else "Cek waktu dan tanggal lokal."
-        return CommandResult(handled=True, command_name="datetime", response=msg)
+        msg = _format_datetime(timezone, lang) if execute else f"Check local time ({lang})."
+        return CommandResult(handled=True, command_name="datetime", response=msg, language=lang)
 
     if _STATUS_RE.match(text):
-        msg = _get_system_status() if execute else "Cek status CPU, RAM, SSD, dan baterai MacBook."
-        return CommandResult(handled=True, command_name="system_status", response=msg)
+        msg = _get_system_status(lang) if execute else f"Check MacBook status ({lang})."
+        return CommandResult(handled=True, command_name="system_status", response=msg, language=lang)
 
     if _IP_RE.match(text):
-        msg = _get_local_ip() if execute else "Cek alamat IP lokal MacBook."
-        return CommandResult(handled=True, command_name="local_ip", response=msg)
+        msg = _get_local_ip(lang) if execute else f"Check local IP ({lang})."
+        return CommandResult(handled=True, command_name="local_ip", response=msg, language=lang)
 
     if _MUTE_RE.match(text):
-        msg = _set_mac_muted(True) if execute else "Bisukan audio macOS."
-        return CommandResult(handled=True, command_name="volume_mute", response=msg)
+        msg = _set_mac_muted(True, lang) if execute else "Mute macOS audio."
+        return CommandResult(handled=True, command_name="volume_mute", response=msg, language=lang)
 
     if _UNMUTE_RE.match(text):
-        msg = _set_mac_muted(False) if execute else "Nyalakan kembali audio macOS."
-        return CommandResult(handled=True, command_name="volume_unmute", response=msg)
+        msg = _set_mac_muted(False, lang) if execute else "Unmute macOS audio."
+        return CommandResult(handled=True, command_name="volume_unmute", response=msg, language=lang)
 
     vol_match = _VOL_SET_RE.match(text)
     if vol_match:
-        level = max(0, min(100, int(vol_match.group(1))))
-        msg = _set_mac_volume(level) if execute else f"Atur volume ke {level}%."
-        return CommandResult(handled=True, command_name="volume_set", response=msg)
+        raw_level = vol_match.group(1) or vol_match.group(2)
+        level = max(0, min(100, int(raw_level)))
+        msg = _set_mac_volume(level, lang) if execute else f"Set volume to {level}%."
+        return CommandResult(handled=True, command_name="volume_set", response=msg, language=lang)
 
     if _VOL_UP_RE.match(text):
         if execute:
             cur = _get_mac_volume()
-            target = (cur if cur is not None else 50) + 10
-            msg = _set_mac_volume(target)
+            msg = _set_mac_volume((cur if cur is not None else 50) + 10, lang)
         else:
-            msg = "Naikkan volume macOS (+10%)."
-        return CommandResult(handled=True, command_name="volume_up", response=msg)
+            msg = "Increase macOS volume (+10%)."
+        return CommandResult(handled=True, command_name="volume_up", response=msg, language=lang)
 
     if _VOL_DOWN_RE.match(text):
         if execute:
             cur = _get_mac_volume()
-            target = (cur if cur is not None else 50) - 10
-            msg = _set_mac_volume(target)
+            msg = _set_mac_volume((cur if cur is not None else 50) - 10, lang)
         else:
-            msg = "Turunkan volume macOS (-10%)."
-        return CommandResult(handled=True, command_name="volume_down", response=msg)
+            msg = "Decrease macOS volume (-10%)."
+        return CommandResult(handled=True, command_name="volume_down", response=msg, language=lang)
 
     app_match = _OPEN_APP_RE.match(text)
     if app_match:
@@ -419,23 +535,32 @@ def match_command(
         resolved_app = _MACOS_APPS.get(raw_app) or _find_installed_macos_app(raw_app)
         if resolved_app is not None:
             msg = (
-                _open_allowlisted_app(resolved_app)
+                _open_allowlisted_app(resolved_app, lang)
                 if execute
-                else f"Buka aplikasi {resolved_app}."
+                else f"Open app {resolved_app}."
             )
-            return CommandResult(handled=True, command_name="open_app", response=msg)
+            return CommandResult(handled=True, command_name="open_app", response=msg, language=lang)
+        return None
+
+    app_ja_match = _OPEN_APP_JA_RE.match(text)
+    if app_ja_match:
+        raw_app = app_ja_match.group(1).strip()
+        resolved_app = _MACOS_APPS.get(raw_app) or _MACOS_APPS.get(raw_app.lower())
+        if resolved_app is not None:
+            msg = (
+                _open_allowlisted_app(resolved_app, "ja")
+                if execute
+                else f"Open app {resolved_app}."
+            )
+            return CommandResult(handled=True, command_name="open_app", response=msg, language="ja")
         return None
 
     if _GIT_STATUS_RE.match(text):
-        msg = (
-            _git_upstream_status(repo_dir)
-            if execute
-            else "Cek status Git & upstream OpenJarvis."
-        )
-        return CommandResult(handled=True, command_name="git_status", response=msg)
+        msg = _git_upstream_status(repo_dir, lang) if execute else "Check Git upstream status."
+        return CommandResult(handled=True, command_name="git_status", response=msg, language=lang)
 
     if _HELP_RE.match(text):
-        return CommandResult(handled=True, command_name="help", response=_help_text())
+        return CommandResult(handled=True, command_name="help", response=_help_text(lang), language=lang)
 
     return None
 

@@ -8,14 +8,12 @@ TEMPLATE_FILE="${REPO_DIR}/configs/stive/hybrid-id.example.toml"
 PERSONA_PATH="${REPO_DIR}/configs/openjarvis/prompts/personas/andy-id.md"
 CONFIG_OUT="${OPENJARVIS_HOME:-${HOME}/.openjarvis}/config.toml"
 
-# Prefer project venv Python directly so commands never trigger unexpected network syncs.
 if [[ -x "${REPO_DIR}/.venv/bin/python" ]]; then
   PY_BIN="${REPO_DIR}/.venv/bin/python"
 else
   PY_BIN="uv run --project ${REPO_DIR} python"
 fi
 
-# Load local parameterized env file if it exists (gitignored).
 if [[ -f "${ENV_FILE}" ]]; then
   set -a
   # shellcheck source=/dev/null
@@ -25,6 +23,15 @@ fi
 
 ANDY_NAME="${ANDY_NAME:-ANDY}"
 ANDY_ROUTING_MODE="${ANDY_ROUTING_MODE:-auto}"
+ANDY_LANGUAGE="${ANDY_LANGUAGE:-auto}"
+ANDY_STT_MODEL="${ANDY_STT_MODEL:-small}"
+ANDY_STT_COMPUTE_TYPE="${ANDY_STT_COMPUTE_TYPE:-int8}"
+ANDY_TTS_BACKEND="${ANDY_TTS_BACKEND:-auto}"
+ANDY_TTS_VOICE_ID="${ANDY_TTS_VOICE_ID:-id-ID-ArdiNeural}"
+ANDY_TTS_VOICE_EN="${ANDY_TTS_VOICE_EN:-en-GB-RyanNeural}"
+ANDY_TTS_VOICE_JA="${ANDY_TTS_VOICE_JA:-ja-JP-KeitaNeural}"
+ANDY_TTS_RATE="${ANDY_TTS_RATE:-+0%}"
+ANDY_VAD_THRESHOLD="${ANDY_VAD_THRESHOLD:-0.015}"
 CLASSAI_BASE_URL="${CLASSAI_BASE_URL:-https://router.classai.id/v1}"
 CLASSAI_API_KEY="${CLASSAI_API_KEY:-}"
 CLASSAI_MODEL="${CLASSAI_MODEL:-claude-sonnet-5.5}"
@@ -36,18 +43,20 @@ JARVIS_TIMEZONE="${JARVIS_TIMEZONE:-Asia/Jakarta}"
 
 usage() {
   cat <<'EOF'
-Helper script ANDY — Hybrid OpenJarvis Bahasa Indonesia (branch: stive)
+Helper script ANDY — Hybrid OpenJarvis Trilingual (ID / EN / JA, branch: stive)
 
 Penggunaan:
   ./scripts/stive_hybrid.sh init [opsi]
-      Render configs/stive/hybrid-id.example.toml ke ~/.openjarvis/config.toml
-      (API key TIDAK ditulis ke config.toml).
+      Render configs/stive/hybrid-id.example.toml ke ~/.openjarvis/config.toml.
+
+  ./scripts/stive_hybrid.sh install-voice
+      Pasang paket voice (faster-whisper, sounddevice, soundfile, edge-tts) ke .venv.
 
   ./scripts/stive_hybrid.sh status
-      Cek status Ollama lokal, model terpasang, ClassAI Router, dan persona ANDY.
+      Cek status Ollama, model, ClassAI Router, Voice stack, dan persona ANDY.
 
   ./scripts/stive_hybrid.sh route [opsi] "pertanyaan"
-      Simulasi keputusan routing (deterministik / lokal Ollama / cloud ClassAI).
+      Simulasi keputusan routing dan deteksi bahasa (tanpa memanggil LLM).
 
   ./scripts/stive_hybrid.sh ask [opsi] "pertanyaan"
       Kirim satu pertanyaan/perintah melalui ANDY Hybrid Router.
@@ -55,19 +64,31 @@ Penggunaan:
   ./scripts/stive_hybrid.sh chat [opsi]
       Mulai sesi obrolan multi-turn interaktif dengan ANDY.
 
+  ./scripts/stive_hybrid.sh voice [opsi]
+      Mulai sesi suara Push-to-Talk (ID / EN / JA).
+
+  ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
+      Tes TTS langsung (edge-tts + fallback offline macOS say).
+
+  ./scripts/stive_hybrid.sh transcribe [--lang auto|id|en|ja] <file.wav>
+      Transkripsi file audio dengan faster-whisper lokal.
+
   ./scripts/stive_hybrid.sh raw-ask [opsi] "pertanyaan"
   ./scripts/stive_hybrid.sh raw-chat [opsi]
-      Jalankan `jarvis ask` / `jarvis chat` bawaan OpenJarvis tanpa router ANDY.
+      Jalankan `jarvis ask` / `jarvis chat` bawaan OpenJarvis.
 
 Opsi parameter:
   --api-key <key>         Override CLASSAI_API_KEY (hanya untuk sesi ini)
-  --base-url <url>        Override CLASSAI_BASE_URL (default: https://router.classai.id/v1)
-  --model <model>         Pilih model cloud / target (default: CLASSAI_MODEL)
-  --local-model <model>   Override LOCAL_OLLAMA_MODEL (default: qwen2.5:3b)
-  --engine <engine>       auto | ollama | classai (default: ANDY_ROUTING_MODE)
-  --no-deterministic      Lewati router perintah cepat (paksa ke LLM)
-  --quiet-badge           Sembunyikan badge tier/model di output
-  --config-out <path>     Lokasi output config.toml (khusus perintah init)
+  --base-url <url>        Override CLASSAI_BASE_URL
+  --model <model>         Pilih model cloud / target
+  --local-model <model>   Override LOCAL_OLLAMA_MODEL
+  --engine <engine>       auto | ollama | classai
+  --lang <lang>           auto | id | en | ja
+  --speak                 Bacakan jawaban dengan TTS
+  --out <path>            Simpan audio MP3 (khusus perintah speak)
+  --no-deterministic      Lewati router perintah cepat
+  --quiet-badge           Sembunyikan badge tier/model
+  --config-out <path>     Lokasi output config.toml (khusus init)
   --env-file <path>       Lokasi file .env alternatif
   -h, --help              Tampilkan bantuan ini
 EOF
@@ -88,6 +109,9 @@ fi
 
 MODEL_OVERRIDE=""
 ENGINE_OVERRIDE=""
+LANG_OVERRIDE=""
+OUT_PATH=""
+SPEAK_FLAG=0
 NO_DETERMINISTIC=0
 QUIET_BADGE=0
 POSITIONAL=()
@@ -114,6 +138,18 @@ while [[ $# -gt 0 ]]; do
     --engine)
       ENGINE_OVERRIDE="$2"
       shift 2
+      ;;
+    --lang)
+      LANG_OVERRIDE="$2"
+      shift 2
+      ;;
+    --out)
+      OUT_PATH="$2"
+      shift 2
+      ;;
+    --speak)
+      SPEAK_FLAG=1
+      shift
       ;;
     --no-deterministic)
       NO_DETERMINISTIC=1
@@ -157,6 +193,15 @@ done
 
 export ANDY_NAME
 export ANDY_ROUTING_MODE
+export ANDY_LANGUAGE
+export ANDY_STT_MODEL
+export ANDY_STT_COMPUTE_TYPE
+export ANDY_TTS_BACKEND
+export ANDY_TTS_VOICE_ID
+export ANDY_TTS_VOICE_EN
+export ANDY_TTS_VOICE_JA
+export ANDY_TTS_RATE
+export ANDY_VAD_THRESHOLD
 export CLASSAI_BASE_URL
 export CLASSAI_API_KEY
 export CLASSAI_MODEL
@@ -172,6 +217,12 @@ if [[ -n "${ENGINE_OVERRIDE}" ]]; then
 fi
 if [[ -n "${MODEL_OVERRIDE}" ]]; then
   ANDY_FLAGS+=("--model" "${MODEL_OVERRIDE}")
+fi
+if [[ -n "${LANG_OVERRIDE}" ]]; then
+  ANDY_FLAGS+=("--lang" "${LANG_OVERRIDE}")
+fi
+if [[ "${SPEAK_FLAG}" -eq 1 ]]; then
+  ANDY_FLAGS+=("--speak")
 fi
 if [[ "${NO_DETERMINISTIC}" -eq 1 ]]; then
   ANDY_FLAGS+=("--no-deterministic")
@@ -213,6 +264,10 @@ out_path.write_text(template, encoding="utf-8")
 print(f"Config ANDY rendered ke: {out_path}")
 PY
     ;;
+  install-voice)
+    exec uv pip install --python "${REPO_DIR}/.venv/bin/python" \
+      "faster-whisper>=1.0" "av>=11,<19" "sounddevice>=0.5" "soundfile>=0.12" "edge-tts>=7.0"
+    ;;
   status)
     exec ${PY_BIN} -m openjarvis.stive.cli status
     ;;
@@ -224,6 +279,26 @@ PY
     ;;
   chat)
     exec ${PY_BIN} -m openjarvis.stive.cli chat ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"}
+    ;;
+  voice)
+    exec ${PY_BIN} -m openjarvis.stive.cli voice ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"}
+    ;;
+  speak)
+    SPEAK_ARGS=()
+    if [[ -n "${LANG_OVERRIDE}" ]]; then
+      SPEAK_ARGS+=("--lang" "${LANG_OVERRIDE}")
+    fi
+    if [[ -n "${OUT_PATH}" ]]; then
+      SPEAK_ARGS+=("--out" "${OUT_PATH}")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli speak ${SPEAK_ARGS[@]+"${SPEAK_ARGS[@]}"} ${POSITIONAL[@]+"${POSITIONAL[@]}"}
+    ;;
+  transcribe)
+    TR_ARGS=()
+    if [[ -n "${LANG_OVERRIDE}" ]]; then
+      TR_ARGS+=("--lang" "${LANG_OVERRIDE}")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli transcribe ${TR_ARGS[@]+"${TR_ARGS[@]}"} ${POSITIONAL[@]+"${POSITIONAL[@]}"}
     ;;
   raw-ask|raw-chat)
     SELECTED_ENGINE="${ENGINE_OVERRIDE:-${OPENJARVIS_DEFAULT_ENGINE}}"

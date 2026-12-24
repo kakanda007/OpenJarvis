@@ -111,7 +111,7 @@ def test_chat_slash_commands_guard_model_vs_mode():
         classai_health_fn=lambda: True,
     )
     # Typing "/model ollama" should switch mode to ollama & clear model_override
-    handled, mode, override, reply = _handle_chat_slash_command(
+    handled, mode, override, _lang, _spk, reply = _handle_chat_slash_command(
         "/model ollama", mode="auto", model_override="claude-sonnet-5.5", router=router
     )
     assert handled is True
@@ -120,19 +120,19 @@ def test_chat_slash_commands_guard_model_vs_mode():
     assert "engine/mode" in (reply or "")
 
     # Setting a real model override works
-    handled, mode, override, reply = _handle_chat_slash_command(
+    handled, mode, override, _lang, _spk, reply = _handle_chat_slash_command(
         "/model gpt-5-mini", mode="classai", model_override=None, router=router
     )
     assert handled is True and override == "gpt-5-mini"
 
     # Switching /mode resets stale model_override
-    handled, mode, override, reply = _handle_chat_slash_command(
+    handled, mode, override, _lang, _spk, reply = _handle_chat_slash_command(
         "/mode ollama", mode="classai", model_override="gpt-5-mini", router=router
     )
     assert handled is True and mode == "ollama" and override is None
 
     # /model reset clears override
-    handled, mode, override, reply = _handle_chat_slash_command(
+    handled, mode, override, _lang, _spk, reply = _handle_chat_slash_command(
         "/model reset", mode="auto", model_override="gpt-5-mini", router=router
     )
     assert handled is True and override is None

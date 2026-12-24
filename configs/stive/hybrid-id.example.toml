@@ -1,4 +1,4 @@
-# Template Konfigurasi OpenJarvis — ANDY Hybrid Bahasa Indonesia (branch: stive)
+# Template Konfigurasi OpenJarvis — ANDY Hybrid Trilingual (ID/EN/JA, branch: stive)
 #
 # Dirender otomatis oleh:
 #   ./scripts/stive_hybrid.sh init
@@ -27,7 +27,7 @@ max_tokens = 2048
 default_agent = "orchestrator"
 max_turns = 8
 context_from_memory = true
-default_system_prompt = "Kamu adalah ANDY (Assistant Neural Digital Yourself), asisten AI pribadi lokal milik pengguna dengan karakter seperti Jarvis: tenang, sopan, loyal, cerdas, efisien, dan sedikit humor kering elegan. Jika ditanya siapa kamu, perkenalkan dirimu sebagai ANDY. Jawab dalam Bahasa Indonesia yang natural dan ringkas kecuali diminta lain."
+default_system_prompt = "Kamu adalah ANDY (Assistant Neural Digital Yourself), asisten AI pribadi lokal milik pengguna dengan karakter seperti Jarvis: tenang, sopan, loyal, cerdas, efisien, dan sedikit humor kering elegan. Jika ditanya siapa kamu, perkenalkan dirimu sebagai ANDY. Deteksi dan balas otomatis dalam bahasa pengguna (Indonesia, English, atau 日本語; default Indonesia jika ambigu)."
 system_prompt_path = "__PERSONA_PATH__"
 
 [memory_files]
@@ -46,11 +46,12 @@ enabled = true
 
 [speech]
 backend = "auto"
-model = "base"
-language = "id"
-# Catatan: Kokoro-82M belum mendukung Bahasa Indonesia secara native.
-# Untuk Fase 0–1 gunakan TTS cloud (openai_tts/elevenlabs) atau tunggu adapter
-# edge-tts (id-ID-ArdiNeural / id-ID-GadisNeural) pada Fase 2.
+model = "small"
+language = ""
+device = "auto"
+compute_type = "int8"
+# Untuk 3 bahasa (ID/EN/JA), pipeline ANDY memakai edge-tts + fallback offline macOS say
+# via src/openjarvis/stive/voice.py (parameter ANDY_TTS_VOICE_ID/EN/JA di .env.local).
 tts_backend = "openai_tts"
 voice_id = "onyx"
 voice_speed = 1.0

@@ -18,18 +18,18 @@ _PREFIX_LOCAL_RE = re.compile(r"^@(?:local|lokal)\s+", re.IGNORECASE)
 _PREFIX_CLOUD_RE = re.compile(r"^@(?:cloud|classai)\s+", re.IGNORECASE)
 
 _PRIVACY_RE = re.compile(
-    r"\b(?:pribadi|rahasia|offline|lokal\s+saja|jangan\s+kirim\s+ke\s+cloud|"
-    r"private|confidential|keep\s+local)\b",
+    r"(?:\b(?:pribadi|rahasia|offline|lokal\s+saja|jangan\s+kirim\s+ke\s+cloud|"
+    r"private|confidential|keep\s+local)\b|プライベート|秘密|ローカルのみ|オフライン)",
     re.IGNORECASE,
 )
 
 _ID_HEAVY_RE = re.compile(
-    r"```|`[^`]+`|\b(?:"
+    r"(?:```|`[^`]+`|\b(?:"
     r"buatkan\s+kode|buatkan\s+script|tulis\s+kode|refactor|debug|debugging|"
     r"arsitektur|analisis|analisa|bandingkan|trade-?\s*off|evaluasi|"
     r"step\s*[- ]?by\s*[- ]?step|langkah\s+demi\s+langkah|jelaskan\s+secara\s+detail|"
     r"review\s+kode|optimasi|sql|docker|kubernetes|regex|microservice|algorithm|algoritma"
-    r")\b",
+    r")\b|コードを書いて|スクリプトを作って|アーキテクチャ|分析|比較|リファクタリング|デバッグ|詳しく説明)",
     re.IGNORECASE,
 )
 
