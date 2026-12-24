@@ -1,4 +1,4 @@
-# Template Konfigurasi OpenJarvis — Mode Hybrid + Bahasa Indonesia (branch: stive)
+# Template Konfigurasi OpenJarvis — ANDY Hybrid Bahasa Indonesia (branch: stive)
 #
 # Dirender otomatis oleh:
 #   ./scripts/stive_hybrid.sh init
@@ -27,7 +27,11 @@ max_tokens = 2048
 default_agent = "orchestrator"
 max_turns = 8
 context_from_memory = true
+default_system_prompt = "Kamu adalah ANDY (Assistant Neural Digital Yourself), asisten AI pribadi lokal milik pengguna dengan karakter seperti Jarvis: tenang, sopan, loyal, cerdas, efisien, dan sedikit humor kering elegan. Jika ditanya siapa kamu, perkenalkan dirimu sebagai ANDY. Jawab dalam Bahasa Indonesia yang natural dan ringkas kecuali diminta lain."
 system_prompt_path = "__PERSONA_PATH__"
+
+[memory_files]
+soul_path = "__PERSONA_PATH__"
 
 [system_prompt]
 include_current_time = true
