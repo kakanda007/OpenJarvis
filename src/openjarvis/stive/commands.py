@@ -132,10 +132,74 @@ _MACOS_APP_DIRS = (
 
 _TIME_RE = re.compile(
     r"^(?:(?:halo|hey|hi)\s+andy[,!\s]+|andy[,!\s]+)?"
-    r"(?:jam\s+berapa|pukul\s+berapa|tanggal\s+berapa|hari\s+apa(?:\s+sekarang)?|sekarang\s+jam\s+berapa|"
+    r"(?:(?:sekarang|hari\s+ini)\s+)?(?:jam\s+berapa|pukul\s+berapa|tanggal\s+berapa|hari\s+apa|"
     r"what\s+time(?:\s+is\s+it)?|what(?:'s|\s+is)\s+the\s+date|what\s+day\s+is\s+it(?:\s+today)?|current\s+time|"
     r"今何時(?:ですか)?|いまなんじ(?:ですか)?|今日は何日(?:ですか)?|日付を教えて)"
-    r"(?:\s+sekarang|\s+hari\s+ini|\s+now|\s+today)?[\s?!.。？]*$",
+    r"(?:\s+sekarang|\s+hari\s+ini|\s+ya|\s+now|\s+today)?[\s?!.。？]*$",
+    re.IGNORECASE,
+)
+
+_CITY_TIMEZONES: dict[str, tuple[str, str]] = {
+    "jakarta": ("Jakarta", "Asia/Jakarta"),
+    "bandung": ("Bandung", "Asia/Jakarta"),
+    "surabaya": ("Surabaya", "Asia/Jakarta"),
+    "medan": ("Medan", "Asia/Jakarta"),
+    "ジャカルタ": ("ジャカルタ", "Asia/Jakarta"),
+    "bali": ("Bali", "Asia/Makassar"),
+    "denpasar": ("Denpasar", "Asia/Makassar"),
+    "makassar": ("Makassar", "Asia/Makassar"),
+    "jayapura": ("Jayapura", "Asia/Jayapura"),
+    "singapore": ("Singapore", "Asia/Singapore"),
+    "singapura": ("Singapura", "Asia/Singapore"),
+    "シンガポール": ("シンガポール", "Asia/Singapore"),
+    "kuala lumpur": ("Kuala Lumpur", "Asia/Kuala_Lumpur"),
+    "malaysia": ("Kuala Lumpur", "Asia/Kuala_Lumpur"),
+    "bangkok": ("Bangkok", "Asia/Bangkok"),
+    "tokyo": ("Tokyo", "Asia/Tokyo"),
+    "osaka": ("Osaka", "Asia/Tokyo"),
+    "kyoto": ("Kyoto", "Asia/Tokyo"),
+    "japan": ("Tokyo", "Asia/Tokyo"),
+    "jepang": ("Tokyo", "Asia/Tokyo"),
+    "東京": ("東京", "Asia/Tokyo"),
+    "大阪": ("大阪", "Asia/Tokyo"),
+    "seoul": ("Seoul", "Asia/Seoul"),
+    "korea": ("Seoul", "Asia/Seoul"),
+    "ソウル": ("ソウル", "Asia/Seoul"),
+    "sydney": ("Sydney", "Australia/Sydney"),
+    "シドニー": ("シドニー", "Australia/Sydney"),
+    "melbourne": ("Melbourne", "Australia/Melbourne"),
+    "perth": ("Perth", "Australia/Perth"),
+    "hong kong": ("Hong Kong", "Asia/Hong_Kong"),
+    "taipei": ("Taipei", "Asia/Taipei"),
+    "dubai": ("Dubai", "Asia/Dubai"),
+    "london": ("London", "Europe/London"),
+    "ロンドン": ("ロンドン", "Europe/London"),
+    "paris": ("Paris", "Europe/Paris"),
+    "berlin": ("Berlin", "Europe/Berlin"),
+    "new york": ("New York", "America/New_York"),
+    "ニューヨーク": ("ニューヨーク", "America/New_York"),
+    "los angeles": ("Los Angeles", "America/Los_Angeles"),
+    "san francisco": ("San Francisco", "America/Los_Angeles"),
+}
+
+_WORLD_TIME_ID_RE = re.compile(
+    r"^(?:(?:halo|hey|hi)\s+andy[,!\s]+|andy[,!\s]+)?"
+    r"(?:(?:kalau|kalo)\s+di\s+([a-zA-Z ]{2,25}?)\s+(?:jam|pukul)\s+berapa"
+    r"|di\s+([a-zA-Z ]{2,25}?)\s+(?:sekarang\s+)?(?:jam|pukul)\s+berapa"
+    r"|(?:jam|pukul)\s+berapa\s+(?:sekarang\s+)?di\s+([a-zA-Z ]{2,25}?))"
+    r"(?:\s+sekarang|\s+ya|\s+dong)?[\s?!.]*$",
+    re.IGNORECASE,
+)
+
+_WORLD_TIME_EN_RE = re.compile(
+    r"^(?:(?:hey|hi)\s+andy[,!\s]+|andy[,!\s]+)?"
+    r"(?:what\s+time(?:\s+is\s+it)?\s+in\s+|current\s+time\s+in\s+|time\s+in\s+)"
+    r"([a-zA-Z ]{2,25}?)(?:\s+now|\s+right\s+now)?[\s?!.]*$",
+    re.IGNORECASE,
+)
+
+_WORLD_TIME_JA_RE = re.compile(
+    r"^(?:andy[,、\s]+)?([^\s。！!？?]{1,15}?)は(?:今|いま)何時(?:ですか)?[。？?！!]*$",
     re.IGNORECASE,
 )
 
@@ -257,6 +321,74 @@ def _format_datetime(tz_name: str, lang: str) -> str:
     hari = _INDONESIAN_DAYS[now.weekday()]
     bulan = _INDONESIAN_MONTHS[now.month]
     return f"Sekarang hari {hari}, {now.day} {bulan} {now.year} pukul {now:%H:%M:%S} {tz_label}, Bos."
+
+
+def _match_world_time(text: str) -> Optional[tuple[str, str, str]]:
+    m_id = _WORLD_TIME_ID_RE.match(text)
+    if m_id:
+        city_raw = next((g for g in m_id.groups() if g), "").strip().lower()
+        city_raw = re.sub(r"\s+", " ", city_raw)
+        if city_raw in _CITY_TIMEZONES:
+            label, tz_name = _CITY_TIMEZONES[city_raw]
+            return label, tz_name, "id"
+    m_en = _WORLD_TIME_EN_RE.match(text)
+    if m_en:
+        city_raw = re.sub(r"\s+", " ", m_en.group(1).strip().lower())
+        if city_raw in _CITY_TIMEZONES:
+            label, tz_name = _CITY_TIMEZONES[city_raw]
+            return label, tz_name, "en"
+    m_ja = _WORLD_TIME_JA_RE.match(text)
+    if m_ja:
+        city_raw = m_ja.group(1).strip()
+        if city_raw in _CITY_TIMEZONES:
+            label, tz_name = _CITY_TIMEZONES[city_raw]
+            return label, tz_name, "ja"
+        if city_raw.lower() in _CITY_TIMEZONES:
+            label, tz_name = _CITY_TIMEZONES[city_raw.lower()]
+            return label, tz_name, "ja"
+    return None
+
+
+def _format_world_time(city_label: str, target_tz_name: str, local_tz_name: str, lang: str) -> str:
+    try:
+        local_tz = ZoneInfo(local_tz_name)
+    except Exception:
+        local_tz = ZoneInfo("Asia/Jakarta")
+        local_tz_name = "Asia/Jakarta"
+    target_tz = ZoneInfo(target_tz_name)
+    now_local = datetime.now(local_tz)
+    now_target = now_local.astimezone(target_tz)
+
+    local_off = (now_local.utcoffset().total_seconds() if now_local.utcoffset() else 0.0) / 3600.0
+    target_off = (now_target.utcoffset().total_seconds() if now_target.utcoffset() else 0.0) / 3600.0
+    diff = target_off - local_off
+    diff_str = f"{diff:+g}"
+    local_label = "WIB" if local_tz_name == "Asia/Jakarta" else (now_local.tzname() or local_tz_name)
+    target_abbr = now_target.tzname() or target_tz_name
+
+    if lang == "en":
+        return (
+            f"In {city_label}, it is {now_target.strftime('%A, %d %B %Y, %H:%M')} {target_abbr} "
+            f"({diff_str} hours from {local_label}), Sir."
+        )
+    if lang == "ja":
+        day_ja = _JAPANESE_DAYS[now_target.weekday()]
+        return (
+            f"{city_label}は現在 {now_target.year}年{now_target.month}月{now_target.day}日（{day_ja}）"
+            f"{now_target:%H:%M} {target_abbr}（{local_label}との時差 {diff_str}時間）です。"
+        )
+    hari = _INDONESIAN_DAYS[now_target.weekday()]
+    bulan = _INDONESIAN_MONTHS[now_target.month]
+    if diff > 0:
+        selisih = f"{abs(diff):g} jam lebih cepat dari {local_label}"
+    elif diff < 0:
+        selisih = f"{abs(diff):g} jam lebih lambat dari {local_label}"
+    else:
+        selisih = f"sama dengan {local_label}"
+    return (
+        f"Di {city_label} sekarang hari {hari}, {now_target.day} {bulan} {now_target.year} "
+        f"pukul {now_target:%H:%M} {target_abbr} ({selisih}), Bos."
+    )
 
 
 def _read_battery_summary() -> str:
@@ -489,6 +621,17 @@ def match_command(
     if _TIME_RE.match(text):
         msg = _format_datetime(timezone, lang) if execute else f"Check local time ({lang})."
         return CommandResult(handled=True, command_name="datetime", response=msg, language=lang)
+
+    wt = _match_world_time(text)
+    if wt is not None:
+        city_label, tz_name, wt_lang = wt
+        resolved_lang = lang if language in ("id", "en", "ja") else wt_lang
+        msg = (
+            _format_world_time(city_label, tz_name, timezone, resolved_lang)
+            if execute
+            else f"Check world time for {city_label} ({tz_name})."
+        )
+        return CommandResult(handled=True, command_name="world_time", response=msg, language=resolved_lang)
 
     if _STATUS_RE.match(text):
         msg = _get_system_status(lang) if execute else f"Check MacBook status ({lang})."

@@ -70,6 +70,9 @@ Penggunaan:
   ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
       Tes TTS langsung (edge-tts + fallback offline macOS say).
 
+  ./scripts/stive_hybrid.sh warmup-stt [--model small]
+      Unduh dan cache model faster-whisper lebih dulu agar mode voice langsung siap.
+
   ./scripts/stive_hybrid.sh transcribe [--lang auto|id|en|ja] <file.wav>
       Transkripsi file audio dengan faster-whisper lokal.
 
@@ -292,6 +295,13 @@ PY
       SPEAK_ARGS+=("--out" "${OUT_PATH}")
     fi
     exec ${PY_BIN} -m openjarvis.stive.cli speak ${SPEAK_ARGS[@]+"${SPEAK_ARGS[@]}"} ${POSITIONAL[@]+"${POSITIONAL[@]}"}
+    ;;
+  warmup-stt)
+    WARM_ARGS=()
+    if [[ -n "${MODEL_OVERRIDE}" ]]; then
+      WARM_ARGS+=("--model" "${MODEL_OVERRIDE}")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli warmup-stt ${WARM_ARGS[@]+"${WARM_ARGS[@]}"}
     ;;
   transcribe)
     TR_ARGS=()

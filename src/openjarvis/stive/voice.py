@@ -128,6 +128,17 @@ def voice_dependency_status() -> dict[str, bool]:
     }
 
 
+@dataclass(frozen=True, slots=True)
+class SpeakResult:
+    """Timing and backend metadata from :meth:`TrilingualTTS.speak`."""
+
+    backend: str
+    language: str
+    voice: str
+    synth_ms: float
+    play_ms: float
+
+
 class TrilingualTTS:
     """Text-to-speech engine supporting ID, EN, and JA with offline fallback."""
 
@@ -197,25 +208,35 @@ class TrilingualTTS:
             return "default"
         return voice
 
-    def speak(self, text: str, *, language: str = "auto") -> tuple[str, str, str]:
-        """Speak *text* aloud. Returns ``(backend_used, resolved_lang, voice_used)``."""
+    def speak(self, text: str, *, language: str = "auto") -> SpeakResult:
+        """Speak *text* aloud and return backend + synth/playback timings."""
         resolved_lang = detect_language(text, preferred=language)
         spoken = clean_text_for_tts(text)
         if not spoken:
-            return ("none", resolved_lang, "")
+            return SpeakResult(backend="none", language=resolved_lang, voice="", synth_ms=0.0, play_ms=0.0)
 
         if self.backend in ("edge", "auto"):
             tmp_mp3: Optional[Path] = None
             try:
                 with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
                     tmp_mp3 = Path(tf.name)
+                t_synth = time.perf_counter()
                 _, voice = self.synthesize_to_file(
                     spoken,
                     language=resolved_lang,
                     out_path=tmp_mp3,
                 )
+                synth_ms = (time.perf_counter() - t_synth) * 1000.0
+                t_play = time.perf_counter()
                 self._play_mp3(tmp_mp3)
-                return ("edge-tts", resolved_lang, voice)
+                play_ms = (time.perf_counter() - t_play) * 1000.0
+                return SpeakResult(
+                    backend="edge-tts",
+                    language=resolved_lang,
+                    voice=voice,
+                    synth_ms=synth_ms,
+                    play_ms=play_ms,
+                )
             except Exception:
                 if self.backend == "edge":
                     raise
@@ -223,8 +244,16 @@ class TrilingualTTS:
                 if tmp_mp3 is not None:
                     tmp_mp3.unlink(missing_ok=True)
 
+        t_play = time.perf_counter()
         say_voice = self._speak_macos_say(spoken, resolved_lang)
-        return ("say", resolved_lang, say_voice)
+        play_ms = (time.perf_counter() - t_play) * 1000.0
+        return SpeakResult(
+            backend="say",
+            language=resolved_lang,
+            voice=say_voice,
+            synth_ms=0.0,
+            play_ms=play_ms,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +292,12 @@ class TrilingualSTT:
                 compute_type=self.compute_type,
             )
         return self._model
+
+    def warmup(self) -> float:
+        """Download/load the Whisper model ahead of time; returns elapsed seconds."""
+        t0 = time.perf_counter()
+        self._ensure_model()
+        return time.perf_counter() - t0
 
     def transcribe_file(
         self,
@@ -355,6 +390,7 @@ def record_until_silence(
 
 __all__ = [
     "SUPPORTED_LANGUAGES",
+    "SpeakResult",
     "TranscriptionResult",
     "TrilingualSTT",
     "TrilingualTTS",

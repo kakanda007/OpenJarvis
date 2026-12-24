@@ -114,3 +114,32 @@ def test_chat_slash_lang_and_speak():
         "/speak off", mode=mode, model_override=override, router=router, lang=lang, speak_enabled=speak
     )
     assert handled and speak is False
+
+
+def test_world_clock_and_date_variants():
+    t_now = match_command("sekarang tanggal berapa", execute=False)
+    assert t_now is not None and t_now.command_name == "datetime" and t_now.language == "id"
+
+    syd = match_command("kalo di sydney jam berapa ya", execute=True)
+    assert syd is not None and syd.command_name == "world_time" and syd.language == "id"
+    assert "Sydney" in syd.response and "WIB" in syd.response
+
+    tok = match_command("what time is it in tokyo", execute=True)
+    assert tok is not None and tok.command_name == "world_time" and tok.language == "en"
+    assert "Tokyo" in tok.response
+
+    ja = match_command("シドニーは今何時", execute=True)
+    assert ja is not None and ja.command_name == "world_time" and ja.language == "ja"
+    assert "シドニー" in ja.response
+
+
+def test_speak_returns_timing_result():
+    tts = TrilingualTTS(backend="edge", voice_id="id-ID-ArdiNeural")
+    tts.synthesize_to_file = lambda text, *, language, out_path: ("id", "id-ID-ArdiNeural")
+    tts._play_mp3 = lambda path: None
+    res = tts.speak("Halo Bos", language="id")
+    assert res.backend == "edge-tts"
+    assert res.language == "id"
+    assert res.voice == "id-ID-ArdiNeural"
+    assert res.synth_ms >= 0.0
+    assert res.play_ms >= 0.0

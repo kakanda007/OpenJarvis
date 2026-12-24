@@ -133,11 +133,25 @@ def _make_router(*, enable_deterministic: bool = True) -> HybridRouter:
     return HybridRouter(enable_deterministic=enable_deterministic)
 
 
-def _speak_safely(tts: TrilingualTTS, text: str, *, language: str = "auto", show_badge: bool = True) -> None:
+def _speak_safely(
+    tts: TrilingualTTS,
+    text: str,
+    *,
+    language: str = "auto",
+    process_ms: float | None = None,
+    show_badge: bool = True,
+) -> None:
     try:
-        backend, lang, voice = tts.speak(text, language=language)
-        if show_badge and backend != "none":
-            print(f"[TTS · {backend} · {lang} · {voice}]")
+        res = tts.speak(text, language=language)
+        if show_badge and res.backend != "none":
+            parts = [f"TTS · {res.backend} · {res.language} · {res.voice}"]
+            if res.synth_ms > 0:
+                parts.append(f"loading TTS: {res.synth_ms:.0f} ms")
+            if process_ms is not None:
+                total_to_speak = process_ms + res.synth_ms
+                parts.append(f"ketik→speak: {total_to_speak:.0f} ms")
+            parts.append(f"audio: {res.play_ms:.0f} ms")
+            print("[" + " · ".join(parts) + "]")
     except Exception as exc:
         print(f"[TTS warning: {exc}]", file=sys.stderr)
 
@@ -280,6 +294,13 @@ def _cmd_status(_args: argparse.Namespace) -> int:
         f"TTS ({tts.backend})  : edge_tts={deps['edge_tts']} | "
         f"id={tts.voices['id']} | en={tts.voices['en']} | ja={tts.voices['ja']}"
     )
+    print("-" * 56)
+    print("Estimasi Latency (Apple M1 16 GB):")
+    print("  Tier 0 (deterministik) : ~1–150 ms (0 token)")
+    print("  Tier 1 (Ollama warm)   : ~1.2–4.5 dtk (cold load ~10 dtk)")
+    print("  Tier 2 (ClassAI cloud) : ~1.5–4.0 dtk")
+    print("  Loading edge-tts       : ~0.5–1.5 dtk (sampai mulai bunyi)")
+    print("  STT whisper small      : ~0.8–2.5 dtk (setelah model di-cache)")
     return 0
 
 
@@ -339,7 +360,13 @@ def _process_single_turn(
                 print(_format_badge(decision, elapsed_ms))
             print(f"{prefix_output}{cmd.response}")
             if speak_enabled:
-                _speak_safely(tts, cmd.response, language=cmd.language, show_badge=not quiet_badge)
+                _speak_safely(
+                    tts,
+                    cmd.response,
+                    language=cmd.language,
+                    process_ms=elapsed_ms,
+                    show_badge=not quiet_badge,
+                )
             return 0
 
     clean_query = strip_route_prefix(query)
@@ -371,7 +398,13 @@ def _process_single_turn(
         print(_format_badge(decision, elapsed_ms))
     print(f"{prefix_output}{answer}")
     if speak_enabled:
-        _speak_safely(tts, answer, language=detect_language(answer, preferred=reply_lang), show_badge=not quiet_badge)
+        _speak_safely(
+            tts,
+            answer,
+            language=detect_language(answer, preferred=reply_lang),
+            process_ms=elapsed_ms,
+            show_badge=not quiet_badge,
+        )
     return 0
 
 
@@ -407,8 +440,27 @@ def _cmd_speak(args: argparse.Namespace) -> int:
         resolved_lang, voice = tts.synthesize_to_file(text, language=lang_pref, out_path=Path(args.out))
         print(f"[TTS · saved · {resolved_lang} · {voice}] {args.out}")
         return 0
-    backend, resolved_lang, voice = tts.speak(text, language=lang_pref)
-    print(f"[TTS · {backend} · {resolved_lang} · {voice}]")
+    res = tts.speak(text, language=lang_pref)
+    print(
+        f"[TTS · {res.backend} · {res.language} · {res.voice} · "
+        f"loading TTS: {res.synth_ms:.0f} ms · audio: {res.play_ms:.0f} ms]"
+    )
+    return 0
+
+
+def _cmd_warmup_stt(args: argparse.Namespace) -> int:
+    deps = voice_dependency_status()
+    if not deps["faster_whisper"]:
+        print("Error: faster-whisper belum terpasang. Jalankan './scripts/stive_hybrid.sh install-voice'.", file=sys.stderr)
+        return 1
+    stt = TrilingualSTT(model_size=args.model or None)
+    print(f"⏳ Mengunduh / menyiapkan model STT faster-whisper/{stt.model_size} (int8)...")
+    try:
+        elapsed = stt.warmup()
+    except KeyboardInterrupt:
+        print("\nDibatalkan oleh pengguna.")
+        return 130
+    print(f"✅ Model STT faster-whisper/{stt.model_size} siap digunakan ({elapsed:.1f} dtk).")
     return 0
 
 
@@ -511,6 +563,17 @@ def _cmd_voice(args: argparse.Namespace) -> int:
     print("Tekan [Enter] untuk mulai bicara (berhenti otomatis saat hening),")
     print("atau ketik teks / slash command ('/lang auto|id|en|ja', '/mode ...', '/exit').")
     print(f"STT: faster-whisper/{stt.model_size} | bahasa: {lang_pref} | mode: {mode}")
+    print("-" * 56)
+    print(f"⏳ Menyiapkan model STT faster-whisper/{stt.model_size} (unduh hanya pertama kali)...")
+    try:
+        warm_s = stt.warmup()
+        print(f"✅ Model STT siap ({warm_s:.1f} dtk).")
+    except KeyboardInterrupt:
+        print("\nANDY > Warmup dibatalkan. Sampai jumpa, Bos.")
+        return 0
+    except Exception as exc:
+        print(f"Error menyiapkan STT: {exc}", file=sys.stderr)
+        return 1
     print("-" * 56)
 
     while True:
@@ -644,6 +707,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--lang", default=None, help="auto | id | en | ja")
     p_tr.add_argument("audio_file", help="Path ke file audio (.wav/.mp3/.m4a)")
     p_tr.set_defaults(func=_cmd_transcribe)
+
+    p_warm = sub.add_parser("warmup-stt", help="Unduh dan cache model STT faster-whisper lebih dulu")
+    p_warm.add_argument("--model", default=None, help="Ukuran model: base | small | medium")
+    p_warm.set_defaults(func=_cmd_warmup_stt)
 
     return parser
 
