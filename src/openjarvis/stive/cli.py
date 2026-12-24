@@ -195,6 +195,76 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     return 0
 
 
+_MODE_ALIASES: dict[str, str] = {
+    "auto": "auto",
+    "ollama": "ollama",
+    "local": "ollama",
+    "lokal": "ollama",
+    "classai": "classai",
+    "cloud": "classai",
+}
+
+
+def _handle_chat_slash_command(
+    user_input: str,
+    *,
+    mode: str,
+    model_override: Optional[str],
+    router: HybridRouter,
+) -> tuple[bool, str, Optional[str], Optional[str]]:
+    """Handle ``/mode`` and ``/model`` chat slash commands.
+
+    Returns ``(handled, new_mode, new_model_override, reply_text)``.
+    """
+    if user_input == "/mode" or user_input.startswith("/mode "):
+        parts = user_input.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            active = model_override or (
+                router.cloud_model if mode == "classai" else router.local_model
+            )
+            return (
+                True,
+                mode,
+                model_override,
+                f"Mode aktif: '{mode}' (model: {active}). Pilihan: /mode auto | ollama | classai",
+            )
+        raw_mode = parts[1].strip().lower()
+        normalized = _MODE_ALIASES.get(raw_mode)
+        if normalized is not None:
+            active = router.cloud_model if normalized == "classai" else router.local_model
+            return (
+                True,
+                normalized,
+                None,
+                f"Mode routing diubah ke '{normalized}' (model aktif: {active}, override di-reset).",
+            )
+        return (True, mode, model_override, "Mode valid: auto, ollama, classai.")
+
+    if user_input == "/model" or user_input.startswith("/model "):
+        parts = user_input.split(None, 1)
+        if len(parts) < 2 or parts[1].strip().lower() in ("", "reset", "default"):
+            active = router.cloud_model if mode == "classai" else router.local_model
+            return (
+                True,
+                mode,
+                None,
+                f"Model override di-reset ke default (mode '{mode}', lokal: {router.local_model}, cloud: {router.cloud_model}, aktif: {active}).",
+            )
+        arg = parts[1].strip()
+        mode_alias = _MODE_ALIASES.get(arg.lower())
+        if mode_alias is not None:
+            return (
+                True,
+                mode_alias,
+                None,
+                f"'{arg}' adalah nama engine/mode, bukan nama model. Mode routing diubah ke '{mode_alias}' (model override di-reset). "
+                f"Gunakan '/model <nama-model>' misal '/model {router.local_model}' atau '/model {router.cloud_model}'.",
+            )
+        return (True, mode, arg, f"Model override diset ke '{arg}'.")
+
+    return (False, mode, model_override, None)
+
+
 def _cmd_chat(args: argparse.Namespace) -> int:
     router = _make_router(enable_deterministic=not args.no_deterministic)
     mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
@@ -202,7 +272,8 @@ def _cmd_chat(args: argparse.Namespace) -> int:
     history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt())]
     tz = os.environ.get("JARVIS_TIMEZONE", "Asia/Jakarta")
 
-    print("ANDY siap membantu, Bos. Ketik '/exit' untuk keluar, '/status' atau 'bantuan'.")
+    print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
+    print("  '/mode auto|ollama|classai', '/model <nama-model>' (atau '/model reset').")
     print(f"Mode aktif: {mode} | lokal: {router.local_model} | cloud: {router.cloud_model}")
     print("-" * 60)
 
@@ -225,17 +296,15 @@ def _cmd_chat(args: argparse.Namespace) -> int:
         if user_input == "/status":
             _cmd_status(args)
             continue
-        if user_input.startswith("/mode "):
-            new_mode = user_input.split(None, 1)[1].strip().lower()
-            if new_mode in ("auto", "ollama", "classai"):
-                mode = new_mode
-                print(f"ANDY > Mode routing diubah ke '{mode}'.")
-            else:
-                print("ANDY > Mode valid: auto, ollama, classai.")
-            continue
-        if user_input.startswith("/model "):
-            model_override = user_input.split(None, 1)[1].strip() or None
-            print(f"ANDY > Model override diset ke '{model_override}'.")
+        handled, mode, model_override, reply = _handle_chat_slash_command(
+            user_input,
+            mode=mode,
+            model_override=model_override,
+            router=router,
+        )
+        if handled:
+            if reply:
+                print(f"ANDY > {reply}")
             continue
 
         decision = router.decide(

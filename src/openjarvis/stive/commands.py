@@ -66,10 +66,43 @@ _MACOS_APPS: dict[str, str] = {
     "slack": "Slack",
     "music": "Music",
     "musik": "Music",
+    "apple music": "Music",
+    "itunes": "Music",
+    "mail": "Mail",
+    "messages": "Messages",
+    "pesan": "Messages",
+    "photos": "Photos",
+    "foto": "Photos",
+    "maps": "Maps",
+    "peta": "Maps",
+    "reminders": "Reminders",
+    "pengingat": "Reminders",
+    "facetime": "FaceTime",
+    "app store": "App Store",
+    "activity monitor": "Activity Monitor",
+    "discord": "Discord",
+    "telegram": "Telegram",
+    "notion": "Notion",
+    "cursor": "Cursor",
+    "arc": "Arc",
+    "brave": "Brave Browser",
+    "firefox": "Firefox",
+    "zoom": "zoom.us",
+    "docker": "Docker",
+    "iterm": "iTerm",
+    "iterm2": "iTerm",
     "settings": "System Settings",
     "pengaturan": "System Settings",
     "system settings": "System Settings",
 }
+
+_SAFE_APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9 ._-]{1,40}$", re.IGNORECASE)
+_MACOS_APP_DIRS = (
+    Path("/Applications"),
+    Path("/System/Applications"),
+    Path("/System/Applications/Utilities"),
+    Path.home() / "Applications",
+)
 
 _TIME_RE = re.compile(
     r"^(?:halo\s+andy[,!\s]+|andy[,!\s]+)?"
@@ -247,6 +280,24 @@ def _set_mac_muted(muted: bool) -> str:
     return f"Gagal mengubah status mute: {err}"
 
 
+def _find_installed_macos_app(raw_name: str) -> Optional[str]:
+    if platform.system() != "Darwin":
+        return None
+    if not _SAFE_APP_NAME_RE.match(raw_name) or ".." in raw_name or "/" in raw_name:
+        return None
+    needle = raw_name.lower()
+    for base_dir in _MACOS_APP_DIRS:
+        try:
+            if not base_dir.is_dir():
+                continue
+            for entry in base_dir.iterdir():
+                if entry.suffix.lower() == ".app" and entry.stem.lower() == needle:
+                    return entry.stem
+        except OSError:
+            continue
+    return None
+
+
 def _open_allowlisted_app(app_name: str) -> str:
     if platform.system() != "Darwin":
         return f"Perintah membuka aplikasi {app_name} hanya tersedia di macOS."
@@ -365,7 +416,7 @@ def match_command(
     app_match = _OPEN_APP_RE.match(text)
     if app_match:
         raw_app = re.sub(r"\s+", " ", app_match.group(1).strip().lower())
-        resolved_app = _MACOS_APPS.get(raw_app)
+        resolved_app = _MACOS_APPS.get(raw_app) or _find_installed_macos_app(raw_app)
         if resolved_app is not None:
             msg = (
                 _open_allowlisted_app(resolved_app)

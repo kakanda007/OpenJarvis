@@ -8,6 +8,7 @@ from pathlib import Path
 
 from openjarvis.core.config import load_config
 from openjarvis.prompt.builder import SystemPromptBuilder
+from openjarvis.stive.cli import _handle_chat_slash_command
 from openjarvis.stive.commands import match_command
 from openjarvis.stive.router import HybridRouter, strip_route_prefix
 
@@ -24,12 +25,16 @@ def test_deterministic_commands_match_safe_intents():
     assert match_command("naikkan volume", execute=False).command_name == "volume_up"
     assert match_command("turunkan volume", execute=False).command_name == "volume_down"
     assert match_command("buka chrome", execute=False).command_name == "open_app"
+    apple_music = match_command("buka apple music", execute=False)
+    assert apple_music is not None and apple_music.command_name == "open_app"
+    assert "Music" in apple_music.response
     assert match_command("cek update openjarvis", execute=False).command_name == "git_status"
     assert match_command("bantuan", execute=False).command_name == "help"
 
 
 def test_deterministic_rejects_unknown_apps_and_long_queries():
     assert match_command("buka aplikasi_asing_yang_tidak_ada", execute=False) is None
+    assert match_command("buka ../../etc/passwd", execute=False) is None
     assert match_command("halo andy apa kabar hari ini?", execute=False) is None
     long_msg = "jam berapa " + ("dan tolong ceritakan sejarah komputer secara lengkap " * 5)
     assert match_command(long_msg, execute=False) is None
@@ -95,6 +100,42 @@ def test_hybrid_router_fallback_when_ollama_offline():
     assert d.tier == "cloud"
     assert d.engine == "classai"
     assert "fallback" in d.reason.lower()
+
+
+def test_chat_slash_commands_guard_model_vs_mode():
+    router = HybridRouter(
+        local_model="qwen2.5:3b",
+        cloud_model="claude-sonnet-5.5",
+        routing_mode="auto",
+        ollama_health_fn=lambda: True,
+        classai_health_fn=lambda: True,
+    )
+    # Typing "/model ollama" should switch mode to ollama & clear model_override
+    handled, mode, override, reply = _handle_chat_slash_command(
+        "/model ollama", mode="auto", model_override="claude-sonnet-5.5", router=router
+    )
+    assert handled is True
+    assert mode == "ollama"
+    assert override is None
+    assert "engine/mode" in (reply or "")
+
+    # Setting a real model override works
+    handled, mode, override, reply = _handle_chat_slash_command(
+        "/model gpt-5-mini", mode="classai", model_override=None, router=router
+    )
+    assert handled is True and override == "gpt-5-mini"
+
+    # Switching /mode resets stale model_override
+    handled, mode, override, reply = _handle_chat_slash_command(
+        "/mode ollama", mode="classai", model_override="gpt-5-mini", router=router
+    )
+    assert handled is True and mode == "ollama" and override is None
+
+    # /model reset clears override
+    handled, mode, override, reply = _handle_chat_slash_command(
+        "/model reset", mode="auto", model_override="gpt-5-mini", router=router
+    )
+    assert handled is True and override is None
 
 
 def test_andy_persona_loads_via_system_prompt_builder():
