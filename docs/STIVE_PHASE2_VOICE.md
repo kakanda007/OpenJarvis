@@ -10,7 +10,8 @@ Fase 2 menambahkan dukungan **suara & teks 3 bahasa** ke ANDY tanpa memodifikasi
 | :--- | :--- | :--- | :--- |
 | **STT (Offline)** | `faster-whisper` (`ctranslate2` + `int8`) | `small` (~480 MB) | Multilingual `id`, `en`, `ja` (auto-detect) |
 | **TTS (Utama)** | `edge-tts` (neural voice gratis) | `id-ID-ArdiNeural` · `en-GB-RyanNeural` · `ja-JP-KeitaNeural` | Gaya pria Jarvis, ganti suara otomatis per bahasa |
-| **TTS (Fallback Offline)** | macOS `say` | `Damayanti` · `Daniel` · `Kyoko` | Dipakai otomatis saat offline |
+| **TTS (Fallback Offline Cowok)** | `piper-tts` (ONNX lokal) | `id_ID-news_tts-medium` · `en_GB-alan-medium` | 100% offline, sangat cepat (~0.15–0.45 dtk), tanpa fallback suara cewek |
+| **TTS (Cadangan macOS `say`)** | macOS `say` | `Daniel` (`en_GB`) | Suara cewek (`Damayanti`/`Kyoko`) diblokir default (`ANDY_TTS_ALLOW_FEMALE_SAY=false`) |
 | **Audio Playback** | macOS `afplay` | Built-in | Putar MP3 native |
 | **Mic Capture** | `sounddevice` + `soundfile` | 16 kHz mono WAV | Push-to-Talk dengan VAD hening otomatis |
 

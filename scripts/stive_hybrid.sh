@@ -31,6 +31,11 @@ ANDY_TTS_VOICE_ID="${ANDY_TTS_VOICE_ID:-id-ID-ArdiNeural}"
 ANDY_TTS_VOICE_EN="${ANDY_TTS_VOICE_EN:-en-GB-RyanNeural}"
 ANDY_TTS_VOICE_JA="${ANDY_TTS_VOICE_JA:-ja-JP-KeitaNeural}"
 ANDY_TTS_RATE="${ANDY_TTS_RATE:-+0%}"
+ANDY_PIPER_DIR="${ANDY_PIPER_DIR:-${HOME}/.openjarvis/piper-voices}"
+ANDY_PIPER_VOICE_ID="${ANDY_PIPER_VOICE_ID:-id_ID-news_tts-medium}"
+ANDY_PIPER_VOICE_EN="${ANDY_PIPER_VOICE_EN:-en_GB-alan-medium}"
+ANDY_PIPER_VOICE_JA="${ANDY_PIPER_VOICE_JA:-}"
+ANDY_TTS_ALLOW_FEMALE_SAY="${ANDY_TTS_ALLOW_FEMALE_SAY:-false}"
 ANDY_VAD_THRESHOLD="${ANDY_VAD_THRESHOLD:-0.015}"
 CLASSAI_BASE_URL="${CLASSAI_BASE_URL:-https://router.classai.id/v1}"
 CLASSAI_API_KEY="${CLASSAI_API_KEY:-}"
@@ -70,6 +75,9 @@ Penggunaan:
   ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
       Tes TTS langsung (edge-tts + fallback offline macOS say).
 
+  ./scripts/stive_hybrid.sh warmup-tts
+      Unduh model Piper offline (suara cowok ID & EN) ke ~/.openjarvis/piper-voices.
+
   ./scripts/stive_hybrid.sh warmup-stt [--model small]
       Unduh dan cache model faster-whisper lebih dulu agar mode voice langsung siap.
 
@@ -87,6 +95,7 @@ Opsi parameter:
   --local-model <model>   Override LOCAL_OLLAMA_MODEL
   --engine <engine>       auto | ollama | classai
   --lang <lang>           auto | id | en | ja
+  --tts-backend <name>    auto | edge | piper | say
   --speak                 Bacakan jawaban dengan TTS
   --out <path>            Simpan audio MP3 (khusus perintah speak)
   --no-deterministic      Lewati router perintah cepat
@@ -113,6 +122,7 @@ fi
 MODEL_OVERRIDE=""
 ENGINE_OVERRIDE=""
 LANG_OVERRIDE=""
+TTS_BACKEND_OVERRIDE=""
 OUT_PATH=""
 SPEAK_FLAG=0
 NO_DETERMINISTIC=0
@@ -144,6 +154,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --lang)
       LANG_OVERRIDE="$2"
+      shift 2
+      ;;
+    --tts-backend)
+      TTS_BACKEND_OVERRIDE="$2"
       shift 2
       ;;
     --out)
@@ -204,6 +218,11 @@ export ANDY_TTS_VOICE_ID
 export ANDY_TTS_VOICE_EN
 export ANDY_TTS_VOICE_JA
 export ANDY_TTS_RATE
+export ANDY_PIPER_DIR
+export ANDY_PIPER_VOICE_ID
+export ANDY_PIPER_VOICE_EN
+export ANDY_PIPER_VOICE_JA
+export ANDY_TTS_ALLOW_FEMALE_SAY
 export ANDY_VAD_THRESHOLD
 export CLASSAI_BASE_URL
 export CLASSAI_API_KEY
@@ -223,6 +242,9 @@ if [[ -n "${MODEL_OVERRIDE}" ]]; then
 fi
 if [[ -n "${LANG_OVERRIDE}" ]]; then
   ANDY_FLAGS+=("--lang" "${LANG_OVERRIDE}")
+fi
+if [[ -n "${TTS_BACKEND_OVERRIDE}" ]]; then
+  ANDY_FLAGS+=("--tts-backend" "${TTS_BACKEND_OVERRIDE}")
 fi
 if [[ "${SPEAK_FLAG}" -eq 1 ]]; then
   ANDY_FLAGS+=("--speak")
@@ -269,7 +291,10 @@ PY
     ;;
   install-voice)
     exec uv pip install --python "${REPO_DIR}/.venv/bin/python" \
-      "faster-whisper>=1.0" "av>=11,<19" "sounddevice>=0.5" "soundfile>=0.12" "edge-tts>=7.0"
+      "faster-whisper>=1.0" "av>=11,<19" "sounddevice>=0.5" "soundfile>=0.12" "edge-tts>=7.0" "piper-tts"
+    ;;
+  warmup-tts)
+    exec ${PY_BIN} -m openjarvis.stive.cli warmup-tts
     ;;
   status)
     exec ${PY_BIN} -m openjarvis.stive.cli status
@@ -290,6 +315,9 @@ PY
     SPEAK_ARGS=()
     if [[ -n "${LANG_OVERRIDE}" ]]; then
       SPEAK_ARGS+=("--lang" "${LANG_OVERRIDE}")
+    fi
+    if [[ -n "${TTS_BACKEND_OVERRIDE}" ]]; then
+      SPEAK_ARGS+=("--tts-backend" "${TTS_BACKEND_OVERRIDE}")
     fi
     if [[ -n "${OUT_PATH}" ]]; then
       SPEAK_ARGS+=("--out" "${OUT_PATH}")

@@ -143,3 +143,43 @@ def test_speak_returns_timing_result():
     assert res.voice == "id-ID-ArdiNeural"
     assert res.synth_ms >= 0.0
     assert res.play_ms >= 0.0
+
+
+def test_auto_fallback_uses_piper_male_and_blocks_female_say():
+    tts = TrilingualTTS(backend="auto", allow_female_say=False)
+
+    def fail_edge(text, *, language, out_path):
+        raise RuntimeError("offline")
+
+    tts.synthesize_to_file = fail_edge
+    tts.synthesize_piper_to_wav = lambda text, *, language, out_wav: ("id", "id_ID-news_tts-medium")
+    tts._play_audio = lambda path: None
+    res = tts.speak("Halo Bos", language="id")
+    assert res.backend == "piper"
+    assert res.voice == "id_ID-news_tts-medium"
+
+    # If Piper is also missing for ID, must NOT fall back to female Damayanti
+    def fail_piper(text, *, language, out_wav):
+        raise FileNotFoundError("no model")
+
+    tts.synthesize_piper_to_wav = fail_piper
+    say_called = {"flag": False}
+    tts._speak_macos_say = lambda spoken, lang: (say_called.__setitem__("flag", True) or "Damayanti")
+    res_none = tts.speak("Halo Bos", language="id")
+    assert res_none.backend == "none"
+    assert say_called["flag"] is False
+
+
+def test_tts_slash_command_switches_backend():
+    router = HybridRouter(
+        local_model="qwen2.5:3b",
+        cloud_model="claude-sonnet-5.5",
+        routing_mode="auto",
+        ollama_health_fn=lambda: True,
+        classai_health_fn=lambda: True,
+    )
+    handled, _mode, _override, _lang, _spk, reply = _handle_chat_slash_command(
+        "/tts piper", mode="auto", model_override=None, router=router
+    )
+    assert handled is True
+    assert "piper" in (reply or "")

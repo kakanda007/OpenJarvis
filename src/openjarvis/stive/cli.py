@@ -25,9 +25,12 @@ from openjarvis.stive.commands import match_command
 from openjarvis.stive.router import HybridRouter, RouteDecision, strip_route_prefix
 from openjarvis.stive.voice import (
     SUPPORTED_LANGUAGES,
+    SUPPORTED_TTS_BACKENDS,
     TrilingualSTT,
     TrilingualTTS,
+    default_piper_dir,
     detect_language,
+    download_piper_voice,
     record_until_silence,
     voice_dependency_status,
 )
@@ -256,6 +259,30 @@ def _handle_chat_slash_command(
         state = "ON" if speak_enabled else "OFF"
         return (True, mode, model_override, lang, speak_enabled, f"Output suara saat ini: {state}. Gunakan '/speak on' atau '/speak off'.")
 
+    if user_input == "/tts" or user_input.startswith("/tts "):
+        parts = user_input.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            return (
+                True,
+                mode,
+                model_override,
+                lang,
+                speak_enabled,
+                f"Backend TTS saat ini: '{os.environ.get('ANDY_TTS_BACKEND', 'auto')}'. Pilihan: /tts auto | edge | piper | say",
+            )
+        new_backend = parts[1].strip().lower()
+        if new_backend in SUPPORTED_TTS_BACKENDS:
+            os.environ["ANDY_TTS_BACKEND"] = new_backend
+            return (
+                True,
+                mode,
+                model_override,
+                lang,
+                speak_enabled,
+                f"Backend TTS diubah ke '{new_backend}'.",
+            )
+        return (True, mode, model_override, lang, speak_enabled, "Backend TTS valid: auto, edge, piper, say.")
+
     return (False, mode, model_override, lang, speak_enabled, None)
 
 
@@ -291,16 +318,25 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print(f"STT lokal    : faster-whisper={deps['faster_whisper']} | model={stt_model}")
     print(f"Audio IO     : sounddevice={deps['sounddevice']} | soundfile={deps['soundfile']} | afplay={deps['afplay']} | say={deps['say']}")
     print(
-        f"TTS ({tts.backend})  : edge_tts={deps['edge_tts']} | "
+        f"TTS ({tts.backend})  : edge_tts={deps['edge_tts']} | piper={deps['piper']} | "
         f"id={tts.voices['id']} | en={tts.voices['en']} | ja={tts.voices['ja']}"
+    )
+    piper_stat = tts.piper_model_status()
+    id_name, id_ok = piper_stat["id"]
+    en_name, en_ok = piper_stat["en"]
+    print(
+        f"Piper offline: id={id_name} ({'OK' if id_ok else 'MISSING'}) | "
+        f"en={en_name} ({'OK' if en_ok else 'MISSING'}) | "
+        f"female_say={'ON' if tts.allow_female_say else 'BLOCKED'}"
     )
     print("-" * 56)
     print("Estimasi Latency (Apple M1 16 GB):")
     print("  Tier 0 (deterministik) : ~1–150 ms (0 token)")
     print("  Tier 1 (Ollama warm)   : ~1.2–4.5 dtk (cold load ~10 dtk)")
     print("  Tier 2 (ClassAI cloud) : ~1.5–4.0 dtk")
-    print("  Loading edge-tts       : ~0.5–1.5 dtk (sampai mulai bunyi)")
-    print("  STT whisper small      : ~0.8–2.5 dtk (setelah model di-cache)")
+    print("  Loading edge-tts       : ~0.7–1.5 dtk (bisa naik jika retry jaringan)")
+    print("  Loading Piper offline  : ~0.15–0.45 dtk (100% lokal, suara cowok)")
+    print("  STT whisper small      : ~0.8–2.5 dtk (sudah ter-cache)")
     return 0
 
 
@@ -414,7 +450,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         print("Error: pertanyaan kosong.", file=sys.stderr)
         return 1
     router = _make_router(enable_deterministic=not args.no_deterministic)
-    tts = TrilingualTTS()
+    tts = TrilingualTTS(backend=args.tts_backend)
     lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
     return _process_single_turn(
         query,
@@ -434,17 +470,49 @@ def _cmd_speak(args: argparse.Namespace) -> int:
     if not text:
         print("Error: teks kosong.", file=sys.stderr)
         return 1
-    tts = TrilingualTTS()
+    tts = TrilingualTTS(backend=args.tts_backend)
     lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
     if args.out:
-        resolved_lang, voice = tts.synthesize_to_file(text, language=lang_pref, out_path=Path(args.out))
-        print(f"[TTS · saved · {resolved_lang} · {voice}] {args.out}")
+        out_path = Path(args.out)
+        t0 = time.perf_counter()
+        if tts.backend == "piper" or out_path.suffix.lower() == ".wav":
+            resolved_lang, voice = tts.synthesize_piper_to_wav(text, language=lang_pref, out_wav=out_path)
+            synth_ms = (time.perf_counter() - t0) * 1000.0
+            print(f"[TTS · piper · saved · {resolved_lang} · {voice} · {synth_ms:.0f} ms] {out_path}")
+        else:
+            resolved_lang, voice = tts.synthesize_to_file(text, language=lang_pref, out_path=out_path)
+            synth_ms = (time.perf_counter() - t0) * 1000.0
+            print(f"[TTS · edge-tts · saved · {resolved_lang} · {voice} · {synth_ms:.0f} ms] {out_path}")
         return 0
     res = tts.speak(text, language=lang_pref)
     print(
         f"[TTS · {res.backend} · {res.language} · {res.voice} · "
         f"loading TTS: {res.synth_ms:.0f} ms · audio: {res.play_ms:.0f} ms]"
     )
+    return 0
+
+
+def _cmd_warmup_tts(_args: argparse.Namespace) -> int:
+    deps = voice_dependency_status()
+    if not deps["piper"]:
+        print("Error: piper-tts belum terpasang. Jalankan './scripts/stive_hybrid.sh install-voice'.", file=sys.stderr)
+        return 1
+    tts = TrilingualTTS()
+    target_dir = default_piper_dir()
+    print(f"⏳ Mengunduh model Piper offline (suara cowok) ke {target_dir}...")
+    for lang in ("id", "en"):
+        name = tts.piper_voices.get(lang, "")
+        if not name:
+            continue
+        t0 = time.perf_counter()
+        try:
+            path = download_piper_voice(name, target_dir)
+            elapsed = time.perf_counter() - t0
+            size_mb = path.stat().st_size / (1024 * 1024)
+            print(f"✅ [{lang}] {name} siap ({size_mb:.1f} MB, {elapsed:.1f} dtk)")
+        except KeyboardInterrupt:
+            print("\nDibatalkan oleh pengguna.")
+            return 130
     return 0
 
 
@@ -478,7 +546,7 @@ def _cmd_transcribe(args: argparse.Namespace) -> int:
 
 def _cmd_chat(args: argparse.Namespace) -> int:
     router = _make_router(enable_deterministic=not args.no_deterministic)
-    tts = TrilingualTTS()
+    tts = TrilingualTTS(backend=args.tts_backend)
     mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
     model_override: Optional[str] = args.model
     lang_pref = (args.lang or os.environ.get("ANDY_LANGUAGE", "auto")).lower()
@@ -487,7 +555,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
 
     print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
     print("  '/mode auto|ollama|classai', '/model <nama-model>' ('/model reset'),")
-    print("  '/lang auto|id|en|ja', '/speak on|off'.")
+    print("  '/lang auto|id|en|ja', '/speak on|off', '/tts auto|edge|piper'.")
     print(
         f"Mode aktif: {mode} | bahasa: {lang_pref} | suara: {'ON' if speak_enabled else 'OFF'} | "
         f"lokal: {router.local_model} | cloud: {router.cloud_model}"
@@ -522,6 +590,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
             speak_enabled=speak_enabled,
         )
         if handled:
+            tts.backend = os.environ.get("ANDY_TTS_BACKEND", tts.backend)
             if reply:
                 print(f"ANDY > {reply}")
             continue
@@ -551,7 +620,7 @@ def _cmd_voice(args: argparse.Namespace) -> int:
         return 1
 
     router = _make_router(enable_deterministic=not args.no_deterministic)
-    tts = TrilingualTTS()
+    tts = TrilingualTTS(backend=args.tts_backend)
     stt = TrilingualSTT()
     mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
     model_override: Optional[str] = args.model
@@ -675,6 +744,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--engine", default=None, help="auto | ollama | classai")
         p.add_argument("--model", default=None, help="Override nama model")
         p.add_argument("--lang", default=None, help="auto | id | en | ja")
+        p.add_argument("--tts-backend", default=None, help="auto | edge | piper | say")
         p.add_argument("--speak", action="store_true", help="Bacakan jawaban ANDY dengan TTS")
         p.add_argument("--no-deterministic", action="store_true", help="Lewati router perintah cepat")
         p.add_argument("--quiet-badge", action="store_true", help="Sembunyikan badge tier/model")
@@ -699,9 +769,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_speak = sub.add_parser("speak", help="Tes TTS langsung (ID/EN/JA)")
     p_speak.add_argument("--lang", default=None, help="auto | id | en | ja")
-    p_speak.add_argument("--out", default=None, help="Simpan hasil audio MP3 ke path ini")
+    p_speak.add_argument("--tts-backend", default=None, help="auto | edge | piper | say")
+    p_speak.add_argument("--out", default=None, help="Simpan hasil audio MP3/WAV ke path ini")
     p_speak.add_argument("text", nargs="+", help="Teks yang akan dibacakan")
     p_speak.set_defaults(func=_cmd_speak)
+
+    p_wt = sub.add_parser("warmup-tts", help="Unduh model Piper offline (suara cowok ID & EN)")
+    p_wt.set_defaults(func=_cmd_warmup_tts)
 
     p_tr = sub.add_parser("transcribe", help="Transkripsi file audio dengan faster-whisper")
     p_tr.add_argument("--lang", default=None, help="auto | id | en | ja")
