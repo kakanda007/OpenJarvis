@@ -64,6 +64,7 @@ from openjarvis.stive.voice import (
     default_piper_dir,
     detect_language,
     download_piper_voice,
+    is_whisper_hallucination_phrase,
     language_label,
     list_classai_voices,
     normalize_language_preference,
@@ -2040,7 +2041,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
 
             wm = match_wake_phrase(res.text, wake_words)
             if not wm.matched:
-                if not args.quiet_badge:
+                if not args.quiet_badge and not is_whisper_hallucination_phrase(res.text):
                     print(f'   [standby terdengar: "{res.text}"]')
                 continue
 

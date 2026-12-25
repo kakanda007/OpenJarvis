@@ -274,3 +274,87 @@ def test_mlx_whisper_repo_decoder_and_silence_guard(tmp_path: Path):
     assert called["count"] == 1
     assert res_tone.text == "Hey Andy cuaca Jakarta"
     assert res_tone.language == "id"
+
+
+def test_whisper_hallucination_filter_blocks_phantom_keeps_real_speech():
+    from openjarvis.stive.voice import (
+        filter_mlx_whisper_result,
+        is_whisper_hallucination_phrase,
+    )
+
+    assert is_whisper_hallucination_phrase("Terima kasih.") is True
+    assert is_whisper_hallucination_phrase("Thank you!") is True
+    assert is_whisper_hallucination_phrase("Terima kasih sudah menonton.") is True
+    assert is_whisper_hallucination_phrase("ご視聴ありがとうございました。") is True
+    assert is_whisper_hallucination_phrase("Hey Andy, terima kasih") is False
+    assert is_whisper_hallucination_phrase("cuaca di Jakarta") is False
+
+    # High no_speech_prob segment is dropped
+    assert (
+        filter_mlx_whisper_result(
+            {
+                "text": "Terima kasih.",
+                "segments": [
+                    {"text": "Terima kasih.", "no_speech_prob": 0.65, "avg_logprob": -0.3}
+                ],
+            },
+            audio_rms=0.08,
+        )
+        == ""
+    )
+
+    # Low RMS standalone phantom phrase is dropped even with low no_speech_prob
+    assert (
+        filter_mlx_whisper_result(
+            {
+                "text": "Terima kasih.",
+                "segments": [
+                    {"text": "Terima kasih.", "no_speech_prob": 0.10, "avg_logprob": -0.25}
+                ],
+            },
+            audio_rms=0.012,
+        )
+        == ""
+    )
+
+    # Low avg_logprob standalone phantom phrase is dropped
+    assert (
+        filter_mlx_whisper_result(
+            {
+                "text": "Terima kasih.",
+                "segments": [
+                    {"text": "Terima kasih.", "no_speech_prob": 0.05, "avg_logprob": -0.75}
+                ],
+            },
+            audio_rms=0.08,
+        )
+        == ""
+    )
+
+    # Wake word + "terima kasih" is preserved even at low RMS
+    assert (
+        filter_mlx_whisper_result(
+            {
+                "text": "Hey Andy, terima kasih",
+                "segments": [
+                    {"text": "Hey Andy, terima kasih", "no_speech_prob": 0.05, "avg_logprob": -0.2}
+                ],
+            },
+            audio_rms=0.012,
+        )
+        == "Hey Andy, terima kasih"
+    )
+
+    # Clear high-confidence direct speech is preserved
+    assert (
+        filter_mlx_whisper_result(
+            {
+                "text": "Terima kasih.",
+                "segments": [
+                    {"text": "Terima kasih.", "no_speech_prob": 0.02, "avg_logprob": -0.20}
+                ],
+            },
+            audio_rms=0.08,
+        )
+        == "Terima kasih."
+    )

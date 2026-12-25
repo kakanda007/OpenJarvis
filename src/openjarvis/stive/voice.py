@@ -1167,6 +1167,93 @@ class StreamingTTSPlayer:
         )
 
 
+_WHISPER_HALLUCINATION_PHRASES: frozenset[str] = frozenset(
+    {
+        "terima kasih",
+        "terima kasih banyak",
+        "terima kasih sudah menonton",
+        "terima kasih telah menonton",
+        "jangan lupa subscribe",
+        "sampai jumpa di video selanjutnya",
+        "thank you",
+        "thank you very much",
+        "thanks for watching",
+        "thank you for watching",
+        "subscribe",
+        "please subscribe",
+        "selamat tinggal",
+        "amara org",
+        "ご視聴ありがとうございました",
+        "ありがとうございました",
+        "お疲れ様でした",
+    }
+)
+
+_WHISPER_HALLUCINATION_PREFIXES: tuple[str, ...] = (
+    "subtitles by",
+    "translated by",
+    "terima kasih sudah menonton",
+    "terima kasih telah menonton",
+    "thanks for watching",
+    "thank you for watching",
+)
+
+
+def is_whisper_hallucination_phrase(text: str) -> bool:
+    """Return True if *text* is a standalone classic Whisper silence hallucination."""
+    norm = " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
+    if not norm:
+        return False
+    if norm in _WHISPER_HALLUCINATION_PHRASES:
+        return True
+    return any(norm.startswith(prefix) for prefix in _WHISPER_HALLUCINATION_PREFIXES)
+
+
+def filter_mlx_whisper_result(
+    result: dict[str, Any],
+    *,
+    audio_rms: float | None = None,
+    no_speech_cutoff: float = 0.50,
+) -> str:
+    """Filter high-no-speech segments and low-confidence phantom phrases from mlx-whisper."""
+    segments = result.get("segments")
+    max_no_speech = 0.0
+    min_logprob = 0.0
+    if isinstance(segments, list) and segments:
+        kept_texts: list[str] = []
+        kept_ns: list[float] = []
+        kept_lp: list[float] = []
+        for seg in segments:
+            if not isinstance(seg, dict):
+                continue
+            seg_text = str(seg.get("text", "")).strip()
+            if not seg_text:
+                continue
+            ns = float(seg.get("no_speech_prob", 0.0) or 0.0)
+            lp = float(seg.get("avg_logprob", 0.0) or 0.0)
+            if ns >= no_speech_cutoff:
+                continue
+            if ns >= 0.30 and lp < -0.80:
+                continue
+            kept_texts.append(seg_text)
+            kept_ns.append(ns)
+            kept_lp.append(lp)
+        if not kept_texts:
+            return ""
+        text = " ".join(kept_texts).strip()
+        max_no_speech = max(kept_ns)
+        min_logprob = min(kept_lp)
+    else:
+        text = str(result.get("text", "")).strip()
+
+    if not text:
+        return ""
+    if is_whisper_hallucination_phrase(text):
+        if max_no_speech >= 0.20 or min_logprob < -0.55 or (audio_rms is not None and audio_rms < 0.022):
+            return ""
+    return text
+
+
 @dataclass(frozen=True, slots=True)
 class TranscriptionResult:
     """Result from local ``faster-whisper`` transcription."""
@@ -1271,6 +1358,7 @@ class TrilingualSTT:
                     language=normalize_whisper_lang(whisper_lang or DEFAULT_LANGUAGE),
                     probability=0.0,
                 )
+            audio_rms = float(np.sqrt(np.mean(np.square(audio))))
             mlx_whisper = self._ensure_mlx()
             mlx_kwargs: dict[str, Any] = {
                 "path_or_hf_repo": self.mlx_repo,
@@ -1282,16 +1370,18 @@ class TrilingualSTT:
             if active_hotwords:
                 mlx_kwargs["initial_prompt"] = active_hotwords
             result = mlx_whisper.transcribe(audio, **mlx_kwargs)
-            text = str(result.get("text", "")).strip()
+            text = filter_mlx_whisper_result(result, audio_rms=audio_rms)
             detected = normalize_whisper_lang(whisper_lang or str(result.get("language") or DEFAULT_LANGUAGE))
-            if whisper_lang:
+            if not text:
+                prob = 0.0
+            elif whisper_lang:
                 prob = 1.0
             else:
                 segs = result.get("segments") or []
                 if segs and isinstance(segs[0], dict):
                     prob = max(0.0, min(1.0, 1.0 - float(segs[0].get("no_speech_prob", 0.0) or 0.0)))
                 else:
-                    prob = 1.0 if text else 0.0
+                    prob = 1.0
             return TranscriptionResult(text=text, language=detected, probability=prob)
 
         model = self._ensure_model()
@@ -1414,6 +1504,8 @@ __all__ = [
     "default_piper_dir",
     "detect_language",
     "download_piper_voice",
+    "filter_mlx_whisper_result",
+    "is_whisper_hallucination_phrase",
     "language_label",
     "list_classai_voices",
     "normalize_language_preference",
