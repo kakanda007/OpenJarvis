@@ -228,9 +228,12 @@ def test_open_meteo_weather_and_city_extraction():
     from openjarvis.stive.search import extract_weather_city
 
     assert extract_weather_city("cuaca di Jakarta hari ini") == "Jakarta"
+    assert extract_weather_city("coba cek cuacah di Medan gimana") == "Medan"
+    assert extract_weather_city("cuacanya di Bandung sekarang") == "Bandung"
     assert extract_weather_city("weather in Tokyo today") == "Tokyo"
     assert extract_weather_city("cuaca hari ini") == "Jakarta"
     assert extract_weather_city("kurs dollar hari ini") is None
+    assert detect_search_intent("coba cek cuacah di Medan gimana").should_search is True
 
     def handler(request: httpx.Request) -> httpx.Response:
         if "geocoding-api.open-meteo.com" in str(request.url):

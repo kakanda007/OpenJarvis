@@ -52,9 +52,9 @@ _TEXT_FALLBACK_BACKEND = "brave,yahoo,mojeek,startpage,wikipedia"
 _NEWS_FALLBACK_BACKEND = "bing,yahoo"
 _TEXT_SINGLE_FALLBACKS = ("brave", "yahoo", "startpage")
 
-_WEATHER_KEYWORD_RE = re.compile(r"(?:\b(?:prakiraan\s+cuaca|cuaca|weather)\b|天気)", re.IGNORECASE)
+_WEATHER_KEYWORD_RE = re.compile(r"(?:\b(?:prakiraan\s+cuaca(?:h|nya)?|cuaca(?:h|nya)?|weather)\b|天気)", re.IGNORECASE)
 _WEATHER_CITY_RE = re.compile(
-    r"(?:(?:prakiraan\s+)?cuaca(?:\s+(?:di|kota|daerah))?\s+|weather(?:\s+(?:in|at|for))?\s+)([A-Za-z][A-Za-z\s\-]{1,40})",
+    r"(?:(?:prakiraan\s+)?cuaca(?:h|nya)?(?:\s+(?:di|kota|daerah))?\s+|weather(?:\s+(?:in|at|for))?\s+)([A-Za-z][A-Za-z\s\-]{1,40})",
     re.IGNORECASE,
 )
 _WEATHER_TAIL_STRIP_RE = re.compile(
@@ -136,7 +136,7 @@ def extract_weather_city(query: str) -> Optional[str]:
 
 _IMPLICIT_SEARCH_RE = re.compile(
     r"(?:"
-    r"\b(?:cuaca|prakiraan\s+cuaca|weather(?:\s+in)?|"
+    r"\b(?:cuaca(?:h|nya)?|prakiraan\s+cuaca(?:h|nya)?|weather(?:\s+in)?|"
     r"kurs\s+(?:dollar|dolar|usd|rupiah|idr|yen|jpy|sgd|euro|eur)|nilai\s+tukar|exchange\s+rate|"
     r"harga\s+(?:bitcoin|btc|eth|ethereum|emas|saham|bbm|bensin|pertamax)|"
     r"current\s+price|stock\s+price|"
