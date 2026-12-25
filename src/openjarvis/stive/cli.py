@@ -8,12 +8,16 @@ and Japanese (ja).
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
+import queue
+import signal
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence
 
 import httpx
 
@@ -33,9 +37,12 @@ from openjarvis.stive.search import (
 )
 from openjarvis.stive.voice import (
     DEFAULT_LANGUAGE,
+    DEFAULT_STT_MODEL,
     LANGUAGE_CHOICES,
     SUPPORTED_LANGUAGES,
     SUPPORTED_TTS_BACKENDS,
+    SentenceChunker,
+    StreamingTTSPlayer,
     TrilingualSTT,
     TrilingualTTS,
     default_piper_dir,
@@ -44,8 +51,18 @@ from openjarvis.stive.voice import (
     language_label,
     list_classai_voices,
     normalize_language_preference,
+    play_system_chime,
     record_until_silence,
     voice_dependency_status,
+)
+from openjarvis.stive.wake import (
+    ListenStateStore,
+    calibrate_mic_threshold,
+    is_exit_listener_phrase,
+    is_stop_listening_phrase,
+    match_wake_phrase,
+    parse_wake_words,
+    record_wake_utterance,
 )
 
 _MODE_ALIASES: dict[str, str] = {
@@ -220,6 +237,74 @@ def _call_llm(
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     content = str(result.get("content", "")).strip()
     return content, elapsed_ms
+
+
+def _stream_llm(
+    decision: RouteDecision,
+    messages: Sequence[Message],
+    *,
+    temperature: float = 0.4,
+    max_tokens: int = 2048,
+    on_token: Optional[Callable[[str], None]] = None,
+) -> tuple[str, float]:
+    """Stream tokens from the resolved engine, calling *on_token* as chunks arrive."""
+    cfg = load_config()
+    cfg.engine.ollama.host = os.environ.get("LOCAL_OLLAMA_HOST", cfg.engine.ollama.host)
+    t0 = time.perf_counter()
+    resolved = get_engine(cfg, engine_key=decision.engine, model=decision.model)
+    if resolved is None:
+        raise RuntimeError(
+            f"Engine '{decision.engine}' tidak tersedia untuk model '{decision.model}'. "
+            "Cek `./scripts/stive_hybrid.sh status`."
+        )
+    _, engine = resolved
+    if not hasattr(engine, "stream"):
+        try:
+            result = engine.generate(
+                messages,
+                model=decision.model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            content = str(result.get("content", "")).strip()
+            if content and on_token is not None:
+                on_token(content)
+            return content, (time.perf_counter() - t0) * 1000.0
+        finally:
+            if hasattr(engine, "close"):
+                engine.close()
+
+    chunks: list[str] = []
+
+    async def _consume() -> None:
+        async for piece in engine.stream(
+            messages,
+            model=decision.model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        ):
+            text_piece = str(piece) if piece is not None else ""
+            if not text_piece:
+                continue
+            chunks.append(text_piece)
+            if on_token is not None:
+                on_token(text_piece)
+
+    try:
+        asyncio.run(_consume())
+    finally:
+        if hasattr(engine, "close"):
+            engine.close()
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    return "".join(chunks).strip(), elapsed_ms
+
+
+def _resolve_stream_tts(args: argparse.Namespace) -> bool:
+    if getattr(args, "no_stream_tts", False):
+        return False
+    raw = os.environ.get("ANDY_STREAM_TTS", "true").strip().lower()
+    return raw not in ("0", "false", "no", "off", "mati")
 
 
 def _make_router(*, enable_deterministic: bool = True) -> HybridRouter:
@@ -523,6 +608,40 @@ def _handle_chat_slash_command(
         # Other arguments after "/web <query>" are handled as forced searches in chat/voice loop.
         return (False, mode, model_override, lang, speak_enabled, None)
 
+    if user_input == "/stream" or user_input.startswith("/stream "):
+        parts = user_input.split(None, 1)
+        arg = parts[1].strip().lower() if len(parts) > 1 else ""
+        if arg in ("on", "aktif", "true", "1"):
+            os.environ["ANDY_STREAM_TTS"] = "true"
+            return (
+                True,
+                mode,
+                model_override,
+                lang,
+                speak_enabled,
+                "Streaming TTS per kalimat diaktifkan (ON).",
+            )
+        if arg in ("off", "mati", "false", "0"):
+            os.environ["ANDY_STREAM_TTS"] = "false"
+            return (
+                True,
+                mode,
+                model_override,
+                lang,
+                speak_enabled,
+                "Streaming TTS dinonaktifkan (OFF — tunggu jawaban selesai baru bicara).",
+            )
+        cur = os.environ.get("ANDY_STREAM_TTS", "true").strip().lower()
+        state = "OFF" if cur in ("0", "false", "no", "off", "mati") else "ON"
+        return (
+            True,
+            mode,
+            model_override,
+            lang,
+            speak_enabled,
+            f"Streaming TTS saat ini: {state}. Gunakan '/stream on' atau '/stream off'.",
+        )
+
     return (False, mode, model_override, lang, speak_enabled, None)
 
 
@@ -534,7 +653,7 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     classai_key_set = bool(os.environ.get("CLASSAI_API_KEY", "").strip())
     routing_mode = os.environ.get("ANDY_ROUTING_MODE", "auto")
     active_lang = _resolve_active_lang()
-    stt_model = os.environ.get("ANDY_STT_MODEL", "small")
+    stt_model = os.environ.get("ANDY_STT_MODEL", DEFAULT_STT_MODEL)
     tts = TrilingualTTS()
     deps = voice_dependency_status()
     persona = _default_persona_path()
@@ -590,6 +709,16 @@ def _cmd_status(_args: argparse.Namespace) -> int:
         f"Web Search   : mode={web_stat['mode']} | ddgs={web_stat['ddgs']} | "
         f"max={web_stat['max_results']} | region={web_stat['region']}"
     )
+    listen_state = ListenStateStore().read_state()
+    if listen_state:
+        l_label = f"{str(listen_state.get('state', '')).upper()} (PID {listen_state.get('pid')})"
+    else:
+        l_label = "OFF"
+    stream_raw = os.environ.get("ANDY_STREAM_TTS", "true").strip().lower()
+    stream_label = "OFF" if stream_raw in ("0", "false", "no", "off", "mati") else "ON"
+    chime_raw = os.environ.get("ANDY_WAKE_CHIME", "true").strip().lower()
+    chime_label = "OFF" if chime_raw in ("0", "false", "off", "no") else "ON"
+    print(f"Wake / Listen: {l_label} | Stream TTS={stream_label} | chime={chime_label}")
     print("-" * 56)
     print("Estimasi Latency (Apple M1 16 GB):")
     print("  Tier 0 (deterministik) : ~1–150 ms (0 token)")
@@ -597,7 +726,7 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print("  Tier 2 (ClassAI cloud) : ~1.5–4.0 dtk")
     print("  Loading edge-tts       : ~0.7–1.5 dtk (bisa naik jika retry jaringan)")
     print("  Loading Piper offline  : ~0.15–0.45 dtk (100% lokal, suara cowok)")
-    print("  STT whisper small      : ~0.8–2.5 dtk (sudah ter-cache)")
+    print(f"  STT whisper {stt_model:10s} : ~1.5–3.0 dtk (lokal, +hotwords)")
     return 0
 
 
@@ -779,6 +908,7 @@ def _process_single_turn(
     web_region: Optional[str] = None,
     web_timelimit: Optional[str] = None,
     search_engine: Optional[AndyWebSearch] = None,
+    stream_tts: bool = True,
 ) -> int:
     clean_query = strip_route_prefix(query)
     if web_mode == "force":
@@ -873,6 +1003,64 @@ def _process_single_turn(
             Message(role=Role.USER, content=llm_query),
         ]
 
+    if speak_enabled and stream_tts:
+        turn_t0 = time.perf_counter()
+        active_voice = tts_voice_override or os.environ.get("ANDY_ACTIVE_TTS_VOICE") or None
+        chunker = SentenceChunker()
+        player = StreamingTTSPlayer(
+            tts,
+            language=reply_lang,
+            model_override=tts_model_override,
+            voice_override=active_voice,
+            t0=turn_t0,
+        )
+        player.start()
+        if not quiet_badge:
+            print(_format_badge(decision))
+        print(prefix_output, end="", flush=True)
+        emitted_any = False
+
+        def _on_token(tok: str) -> None:
+            nonlocal emitted_any
+            emitted_any = True
+            print(tok, end="", flush=True)
+            for sentence in chunker.feed(tok):
+                player.submit(sentence)
+
+        try:
+            answer, elapsed_ms = _stream_llm(decision, msgs, on_token=_on_token)
+        except Exception as exc:
+            player.finish()
+            if history is not None:
+                history.pop()
+            if emitted_any:
+                print()
+            print(f"{prefix_output}Maaf Bos, terjadi kendala: {exc}", file=sys.stderr)
+            return 1
+
+        for tail in chunker.flush():
+            player.submit(tail)
+        print()
+        if history is not None:
+            history.append(Message(role=Role.ASSISTANT, content=answer))
+        if web_res and web_res.results and not quiet_badge:
+            footer = engine.format_sources_footer(web_res)
+            if footer:
+                print(footer)
+        sres = player.finish()
+        if not quiet_badge:
+            if sres.backend != "none" and sres.segments > 0:
+                print(
+                    f"[TTS stream · {sres.backend} · {sres.language} · {sres.voice} · "
+                    f"{sres.segments} segmen · pertama bunyi: {sres.first_audio_ms:.0f} ms · "
+                    f"audio: {sres.total_play_ms:.0f} ms · LLM: {elapsed_ms:.0f} ms]"
+                )
+            elif sres.backend == "none":
+                print(f"[TTS skipped · {sres.language} · tidak ada suara pria offline ({sres.voice})]")
+        if player.errors:
+            print(f"[TTS warning: {'; '.join(player.errors[:2])}]", file=sys.stderr)
+        return 0
+
     try:
         answer, elapsed_ms = _call_llm(decision, msgs)
     except Exception as exc:
@@ -925,6 +1113,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         tts_model_override=args.tts_model,
         tts_voice_override=args.tts_voice,
         web_mode=_resolve_web_mode(args),
+        stream_tts=_resolve_stream_tts(args),
     )
 
 
@@ -977,6 +1166,7 @@ def _cmd_search(args: argparse.Namespace) -> int:
         web_region=args.region,
         web_timelimit=args.timelimit,
         search_engine=engine,
+        stream_tts=_resolve_stream_tts(args),
     )
 
 
@@ -1361,6 +1551,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
                 history=history,
                 prefix_output="ANDY > ",
                 web_mode="force",
+                stream_tts=_resolve_stream_tts(args),
             )
             continue
 
@@ -1377,6 +1568,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
             history=history,
             prefix_output="ANDY > ",
             web_mode=_resolve_web_mode(args),
+            stream_tts=_resolve_stream_tts(args),
         )
 
 
@@ -1465,6 +1657,7 @@ def _cmd_voice(args: argparse.Namespace) -> int:
                     history=history,
                     prefix_output="ANDY > ",
                     web_mode="force",
+                    stream_tts=_resolve_stream_tts(args),
                 )
                 continue
             _process_single_turn(
@@ -1480,6 +1673,7 @@ def _cmd_voice(args: argparse.Namespace) -> int:
                 history=history,
                 prefix_output="ANDY > ",
                 web_mode=_resolve_web_mode(args),
+                stream_tts=_resolve_stream_tts(args),
             )
             continue
 
@@ -1524,7 +1718,368 @@ def _cmd_voice(args: argparse.Namespace) -> int:
             history=history,
             prefix_output="ANDY > ",
             web_mode=_resolve_web_mode(args),
+            stream_tts=_resolve_stream_tts(args),
         )
+
+
+def _cmd_listen(args: argparse.Namespace) -> int:
+    action = (args.action or "start").strip().lower()
+    store = ListenStateStore()
+
+    if action == "status":
+        st = store.read_state()
+        if st is None:
+            print("ANDY Listening: OFF (tidak berjalan)")
+            print("Mulai dengan: ./scripts/stive_hybrid.sh listen start")
+            return 0
+        raw_state = str(st.get("state", "listening")).upper()
+        badge = "LISTENING (ON — mic aktif)" if raw_state == "LISTENING" else "PAUSED (MIC OFF — istirahat)"
+        print(f"ANDY Listening: {badge}")
+        print(f"  PID       : {st.get('pid')}")
+        print(f"  Bahasa    : {st.get('language')}")
+        print(f"  Wake word : {', '.join(st.get('wake_words', [])[:5])}")
+        print(f"  Diperbarui: {st.get('updated_at')}")
+        print("\nKontrol cepat:")
+        print("  ./scripts/stive_hybrid.sh listen pause    # Tutup mikrofon sementara")
+        print("  ./scripts/stive_hybrid.sh listen resume   # Buka mikrofon kembali")
+        print("  ./scripts/stive_hybrid.sh listen stop     # Matikan listener sepenuhnya")
+        return 0
+
+    if action == "pause":
+        if store.send_command("pause"):
+            print("🔇 Sinyal PAUSE dikirim — mikrofon akan segera ditutup.")
+            return 0
+        print("ANDY Listening sedang tidak berjalan (OFF).")
+        return 1
+
+    if action in ("resume", "on"):
+        if store.send_command("resume"):
+            print("🎙️  Sinyal RESUME dikirim — listening akan segera ON kembali.")
+            return 0
+        print("ANDY Listening sedang tidak berjalan. Jalankan './scripts/stive_hybrid.sh listen start' terlebih dahulu.")
+        return 1
+
+    if action in ("stop", "off"):
+        st = store.read_state()
+        if st is None:
+            print("ANDY Listening sudah OFF (tidak berjalan).")
+            return 0
+        pid = int(st.get("pid", 0) or 0)
+        store.send_command("stop")
+        for _ in range(15):
+            time.sleep(0.1)
+            if not store.is_pid_alive(pid):
+                store.clear_state()
+                print("⏹️  ANDY Listening dihentikan (OFF).")
+                return 0
+        if pid > 0 and store.is_pid_alive(pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            for _ in range(15):
+                time.sleep(0.1)
+                if not store.is_pid_alive(pid):
+                    break
+        store.clear_state()
+        print("⏹️  ANDY Listening dihentikan (OFF).")
+        return 0
+
+    if action != "start":
+        print(f"Error: aksi listen tidak dikenal: {action!r}. Pilihan: start | stop | off | pause | resume | on | status", file=sys.stderr)
+        return 1
+
+    existing = store.read_state()
+    if existing is not None:
+        if str(existing.get("state", "")).lower() == "paused":
+            store.send_command("resume")
+            print(f"🎙️  Listener sudah berjalan (PID {existing.get('pid')}), mengirim RESUME → Listening ON.")
+            return 0
+        print(f"ANDY Listening sudah aktif (PID {existing.get('pid')}). Gunakan 'listen pause' atau 'listen stop'.")
+        return 0
+
+    deps = voice_dependency_status()
+    if not (deps["faster_whisper"] and deps["sounddevice"] and deps["soundfile"]):
+        print(
+            "Error: paket voice belum lengkap. Jalankan './scripts/stive_hybrid.sh install-voice'.",
+            file=sys.stderr,
+        )
+        return 1
+
+    router = _make_router(enable_deterministic=not args.no_deterministic)
+    tts = TrilingualTTS(backend=args.tts_backend)
+    stt = TrilingualSTT()
+    mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
+    model_override: Optional[str] = args.model
+    lang_pref = _resolve_active_lang(args.lang)
+    stream_tts = _resolve_stream_tts(args)
+    wake_words = parse_wake_words(getattr(args, "wake_words", None))
+    chime_enabled = not bool(getattr(args, "no_chime", False))
+
+    if getattr(args, "face_auth", False):
+        if not _verify_face_gate(speak_enabled=True, tts=tts, lang_pref=lang_pref):
+            return 1
+
+    history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
+    stop_event = threading.Event()
+    pause_event = threading.Event()
+    cmd_queue: queue.Queue[str] = queue.Queue()
+
+    prev_sigint = signal.getsignal(signal.SIGINT)
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _on_signal(_signum: int, _frame: object) -> None:
+        stop_event.set()
+        pause_event.set()
+
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+
+    print("ANDY Hands-Free Mode (Wake Word: \"Hey Andy\") + Streaming TTS")
+    print("=" * 64)
+    print(f"Bahasa       : {lang_pref} ({language_label(lang_pref)}) | mode: {mode}")
+    print(f"Stream TTS   : {'ON' if stream_tts else 'OFF'} | chime: {'ON' if chime_enabled else 'OFF'}")
+    print("Wake word    : \"Hey Andy\" / \"Halo Andy\" / \"Andy, ...\"")
+    print("Kontrol      : ketik '/stop' atau '/pause' (mic OFF), '/start' (mic ON), '/exit'")
+    print("Suara        : bilang \"andy stop\" / \"stop listening\" / \"stop mendengarkan\" / \"oke stop\" (pause), \"hey andy exit\" (keluar)")
+    print("Terminal lain: ./scripts/stive_hybrid.sh listen pause | resume | stop | status")
+    print("-" * 64)
+    print(f"⏳ Menyiapkan model STT faster-whisper/{stt.model_size}...")
+    try:
+        warm_s = stt.warmup()
+        print(f"✅ Model STT siap ({warm_s:.1f} dtk).")
+    except KeyboardInterrupt:
+        print("\nANDY > Warmup dibatalkan.")
+        return 0
+    except Exception as exc:
+        print(f"Error menyiapkan STT: {exc}", file=sys.stderr)
+        return 1
+
+    def _stdin_reader() -> None:
+        while not stop_event.is_set():
+            try:
+                line = sys.stdin.readline()
+            except Exception:
+                break
+            if not line:
+                break
+            text = line.strip()
+            if text:
+                cmd_queue.put(text)
+
+    if sys.stdin.isatty():
+        threading.Thread(target=_stdin_reader, daemon=True).start()
+
+    store.write_state("listening", language=lang_pref, wake_words=wake_words)
+    vad_threshold, noise_floor = calibrate_mic_threshold()
+    print(f"Mic VAD      : ambang={vad_threshold:.4f} (noise floor={noise_floor:.4f})")
+    play_system_chime("start", enabled=chime_enabled)
+    print("🎙️  Listening ON — silakan panggil \"Hey Andy\"...")
+
+    def _set_paused(paused: bool, *, speak_notice: bool = False) -> None:
+        if paused:
+            if not pause_event.is_set():
+                pause_event.set()
+                store.write_state("paused", language=lang_pref, wake_words=wake_words)
+                play_system_chime("pause", enabled=chime_enabled)
+                print("🔇 Listening OFF (mikrofon ditutup). Ketik '/start' atau jalankan 'listen resume' untuk mulai lagi.")
+                if speak_notice:
+                    _speak_safely(tts, "Siap Bos, saya berhenti mendengarkan.", language="id", show_badge=False)
+        else:
+            if pause_event.is_set():
+                pause_event.clear()
+                store.write_state("listening", language=lang_pref, wake_words=wake_words)
+                play_system_chime("resume", enabled=chime_enabled)
+                print("🎙️  Listening ON — silakan panggil \"Hey Andy\"...")
+
+    def _handle_control_input(text: str) -> None:
+        nonlocal mode, model_override, lang_pref, stream_tts, history
+        low = text.strip().lower()
+        if low in ("/exit", "/quit", "keluar"):
+            stop_event.set()
+            pause_event.set()
+            return
+        if low in ("/stop", "/off", "/pause", "stop listening", "pause listening"):
+            _set_paused(True)
+            return
+        if low in ("/start", "/on", "/resume", "start listening"):
+            _set_paused(False)
+            return
+        if low == "/clear":
+            history = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
+            print("ANDY > Riwayat percakapan sudah dibersihkan, Bos.")
+            return
+        if low == "/status":
+            _cmd_status(args)
+            return
+        handled, mode, model_override, lang_pref, _spk, reply = _handle_chat_slash_command(
+            text,
+            mode=mode,
+            model_override=model_override,
+            router=router,
+            lang=lang_pref,
+            speak_enabled=True,
+        )
+        if handled:
+            tts.backend = os.environ.get("ANDY_TTS_BACKEND", tts.backend)
+            tts.classai_model = os.environ.get("CLASSAI_TTS_MODEL", tts.classai_model)
+            stream_tts = _resolve_stream_tts(args)
+            store.write_state(
+                "paused" if pause_event.is_set() else "listening",
+                language=lang_pref,
+                wake_words=wake_words,
+            )
+            if reply:
+                print(f"ANDY > {reply}")
+            return
+        forced_q = _extract_forced_search_query(text)
+        _process_single_turn(
+            forced_q or text,
+            router=router,
+            tts=tts,
+            mode=mode,
+            model_override=model_override,
+            lang_pref=lang_pref,
+            speak_enabled=True,
+            no_deterministic=True if forced_q else bool(args.no_deterministic),
+            quiet_badge=bool(args.quiet_badge),
+            history=history,
+            prefix_output="ANDY > ",
+            web_mode="force" if forced_q else _resolve_web_mode(args),
+            stream_tts=stream_tts,
+        )
+
+    def _drain_pending() -> None:
+        ipc_cmd = store.pop_command()
+        if ipc_cmd == "stop":
+            stop_event.set()
+            pause_event.set()
+            return
+        if ipc_cmd == "pause":
+            _set_paused(True)
+        elif ipc_cmd == "resume":
+            _set_paused(False)
+        while not cmd_queue.empty():
+            _handle_control_input(cmd_queue.get_nowait())
+
+    try:
+        while not stop_event.is_set():
+            _drain_pending()
+            if stop_event.is_set():
+                break
+            if pause_event.is_set():
+                time.sleep(0.15)
+                continue
+
+            tmp_wav: Optional[Path] = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                    tmp_wav = Path(tf.name)
+                status = record_wake_utterance(
+                    tmp_wav,
+                    stop_event=stop_event,
+                    pause_event=pause_event,
+                    threshold=vad_threshold,
+                )
+                if status != "captured":
+                    continue
+                t0 = time.perf_counter()
+                res = stt.transcribe_file(tmp_wav, language=lang_pref, beam_size=4)
+                stt_ms = (time.perf_counter() - t0) * 1000.0
+            except Exception as exc:
+                print(f"[Listen warning: {exc}]", file=sys.stderr)
+                time.sleep(0.3)
+                continue
+            finally:
+                if tmp_wav is not None:
+                    tmp_wav.unlink(missing_ok=True)
+
+            if not res.text:
+                continue
+
+            if is_exit_listener_phrase(res.text):
+                print(f"Anda [{res.language}] > {res.text}")
+                print("ANDY > Sampai jumpa, Bos.")
+                _speak_safely(tts, "Sampai jumpa, Bos.", language="id", show_badge=False)
+                break
+
+            if is_stop_listening_phrase(res.text):
+                print(f"Anda [{res.language}] > {res.text}")
+                _set_paused(True, speak_notice=True)
+                continue
+
+            wm = match_wake_phrase(res.text, wake_words)
+            if not wm.matched:
+                if not args.quiet_badge:
+                    print(f'   [standby terdengar: "{res.text}"]')
+                continue
+
+            play_system_chime("wake", enabled=chime_enabled)
+            command_text = wm.command
+            if command_text:
+                print(f"👂 Wake ('{wm.wake_word}' · {stt_ms:.0f} ms) → {command_text}")
+            else:
+                print(f"👂 Wake ('{wm.wake_word}') — Ya Bos, silakan bicara...")
+                # Brief pause so the wake chime finishes before opening the mic.
+                time.sleep(0.25)
+                follow_wav: Optional[Path] = None
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                        follow_wav = Path(tf.name)
+                    captured = record_until_silence(
+                        follow_wav,
+                        silence_seconds=1.5,
+                        max_seconds=18.0,
+                        wait_for_speech_seconds=8.0,
+                        threshold=vad_threshold,
+                    )
+                    if not captured:
+                        print("ANDY > Tidak ada perintah terdeteksi, kembali ke standby (panggil 'Hey Andy' lagi).")
+                        continue
+                    t1 = time.perf_counter()
+                    cmd_res = stt.transcribe_file(follow_wav, language=lang_pref, beam_size=5)
+                    cmd_ms = (time.perf_counter() - t1) * 1000.0
+                    command_text = cmd_res.text.strip()
+                    res = cmd_res
+                    print(f"Anda [{res.language} · {cmd_ms:.0f} ms] > {command_text}")
+                finally:
+                    if follow_wav is not None:
+                        follow_wav.unlink(missing_ok=True)
+                if not command_text:
+                    print("ANDY > Suara belum tertangkap jelas, kembali ke standby (panggil 'Hey Andy' lagi).")
+                    continue
+                if is_exit_listener_phrase(command_text):
+                    print("ANDY > Sampai jumpa, Bos.")
+                    _speak_safely(tts, "Sampai jumpa, Bos.", language="id", show_badge=False)
+                    break
+                if is_stop_listening_phrase(command_text):
+                    _set_paused(True, speak_notice=True)
+                    continue
+
+            effective_lang = lang_pref if lang_pref in SUPPORTED_LANGUAGES else res.language
+            _process_single_turn(
+                command_text,
+                router=router,
+                tts=tts,
+                mode=mode,
+                model_override=model_override,
+                lang_pref=effective_lang,
+                speak_enabled=True,
+                no_deterministic=bool(args.no_deterministic),
+                quiet_badge=bool(args.quiet_badge),
+                history=history,
+                prefix_output="ANDY > ",
+                web_mode=_resolve_web_mode(args),
+                stream_tts=stream_tts,
+            )
+            if not stop_event.is_set() and not pause_event.is_set():
+                print("🎙️  Standby — silakan panggil \"Hey Andy\"...")
+    finally:
+        store.clear_state()
+        signal.signal(signal.SIGINT, prev_sigint)
+        signal.signal(signal.SIGTERM, prev_sigterm)
+    print("ANDY > Mode listening selesai. Sampai jumpa, Bos.")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1550,6 +2105,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--tts-model", default=None, help="Model TTS ClassAI (misal: elevenlabs-v4-turbo)")
         p.add_argument("--tts-voice", default=None, help="Voice ID TTS override")
         p.add_argument("--speak", action="store_true", help="Bacakan jawaban ANDY dengan TTS")
+        p.add_argument("--no-stream-tts", action="store_true", help="Nonaktifkan Streaming TTS per kalimat")
         p.add_argument("--web", action="store_true", help="Paksa aktifkan pencarian web untuk perintah ini")
         p.add_argument("--no-web", action="store_true", help="Nonaktifkan pencarian web untuk perintah ini")
         p.add_argument("--no-deterministic", action="store_true", help="Lewati router perintah cepat")
@@ -1584,6 +2140,19 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(p_voice)
     p_voice.add_argument("--face-auth", action="store_true", help="Verifikasi wajah lewat kamera sebelum masuk mode voice")
     p_voice.set_defaults(func=_cmd_voice)
+
+    p_listen = sub.add_parser("listen", help="Mode Wake Word hands-free ('Hey Andy') + kontrol start/stop/pause")
+    p_listen.add_argument(
+        "action",
+        nargs="?",
+        default="start",
+        help="start | stop | off | pause | resume | on | status",
+    )
+    _add_common(p_listen)
+    p_listen.add_argument("--face-auth", action="store_true", help="Verifikasi wajah sebelum mulai listening")
+    p_listen.add_argument("--wake-words", default=None, help="Override daftar wake word (dipisahkan koma)")
+    p_listen.add_argument("--no-chime", action="store_true", help="Matikan bunyi chime macOS")
+    p_listen.set_defaults(func=_cmd_listen)
 
     p_speak = sub.add_parser("speak", help="Tes TTS langsung (ID/EN/JA/JV)")
     p_speak.add_argument("--lang", default=None, help="id (default) | auto/multi | en | ja | jv")
@@ -1635,7 +2204,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.set_defaults(func=_cmd_transcribe)
 
     p_warm = sub.add_parser("warmup-stt", help="Unduh dan cache model STT faster-whisper lebih dulu")
-    p_warm.add_argument("--model", default=None, help="Ukuran model: base | small | medium")
+    p_warm.add_argument("--model", default=None, help="Ukuran model: large-v3-turbo (default) | small | medium")
     p_warm.set_defaults(func=_cmd_warmup_stt)
 
     return parser

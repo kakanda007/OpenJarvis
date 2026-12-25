@@ -24,8 +24,9 @@ fi
 ANDY_NAME="${ANDY_NAME:-ANDY}"
 ANDY_ROUTING_MODE="${ANDY_ROUTING_MODE:-auto}"
 ANDY_LANGUAGE="${ANDY_LANGUAGE:-id}"
-ANDY_STT_MODEL="${ANDY_STT_MODEL:-small}"
+ANDY_STT_MODEL="${ANDY_STT_MODEL:-large-v3-turbo}"
 ANDY_STT_COMPUTE_TYPE="${ANDY_STT_COMPUTE_TYPE:-int8}"
+ANDY_STT_HOTWORDS="${ANDY_STT_HOTWORDS:-}"
 ANDY_TTS_BACKEND="${ANDY_TTS_BACKEND:-auto}"
 ANDY_TTS_VOICE_ID="${ANDY_TTS_VOICE_ID:-id-ID-ArdiNeural}"
 ANDY_TTS_VOICE_EN="${ANDY_TTS_VOICE_EN:-en-GB-RyanNeural}"
@@ -51,6 +52,9 @@ ANDY_FACE_CAMERA_INDEX="${ANDY_FACE_CAMERA_INDEX:-0}"
 ANDY_WEB_SEARCH="${ANDY_WEB_SEARCH:-auto}"
 ANDY_WEB_MAX_RESULTS="${ANDY_WEB_MAX_RESULTS:-5}"
 ANDY_WEB_REGION="${ANDY_WEB_REGION:-auto}"
+ANDY_STREAM_TTS="${ANDY_STREAM_TTS:-true}"
+ANDY_WAKE_CHIME="${ANDY_WAKE_CHIME:-true}"
+ANDY_WAKE_WORDS="${ANDY_WAKE_WORDS:-}"
 CLASSAI_BASE_URL="${CLASSAI_BASE_URL:-https://router.classai.id/v1}"
 CLASSAI_API_KEY="${CLASSAI_API_KEY:-}"
 CLASSAI_MODEL="${CLASSAI_MODEL:-claude-sonnet-5.5}"
@@ -90,7 +94,10 @@ Penggunaan:
       Mulai sesi obrolan multi-turn interaktif dengan ANDY.
 
   ./scripts/stive_hybrid.sh voice [opsi]
-      Mulai sesi suara Push-to-Talk (ID / EN / JA).
+      Mulai sesi suara Push-to-Talk (ID / EN / JA / JV).
+
+  ./scripts/stive_hybrid.sh listen [start|stop|off|pause|resume|on|status] [opsi]
+      Mode Wake Word hands-free ("Hey Andy") + Streaming TTS dengan kontrol start/stop/pause.
 
   ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
       Tes TTS langsung (edge-tts + fallback offline macOS say).
@@ -136,6 +143,9 @@ Opsi parameter:
   --gender <g>            Filter gender untuk subcommand voices (all|pria|wanita)
   --search <q>            Filter nama/ID untuk subcommand voices
   --speak                 Bacakan jawaban dengan TTS
+  --no-stream-tts         Matikan Streaming TTS per kalimat
+  --no-chime              Matikan bunyi chime macOS (khusus listen)
+  --wake-words <csv>      Daftar wake word kustom dipisahkan koma (khusus listen)
   --web                   Paksa aktifkan pencarian web untuk perintah ini
   --no-web                Nonaktifkan pencarian web untuk perintah ini
   --news                  Mode berita khusus subcommand search
@@ -179,6 +189,9 @@ GENDER_FILTER=""
 SEARCH_FILTER=""
 OUT_PATH=""
 SPEAK_FLAG=0
+NO_STREAM_TTS_FLAG=0
+NO_CHIME_FLAG=0
+WAKE_WORDS_OVERRIDE=""
 WEB_FLAG=0
 NO_WEB_FLAG=0
 NEWS_FLAG=0
@@ -248,6 +261,18 @@ while [[ $# -gt 0 ]]; do
     --speak)
       SPEAK_FLAG=1
       shift
+      ;;
+    --no-stream-tts)
+      NO_STREAM_TTS_FLAG=1
+      shift
+      ;;
+    --no-chime)
+      NO_CHIME_FLAG=1
+      shift
+      ;;
+    --wake-words)
+      WAKE_WORDS_OVERRIDE="$2"
+      shift 2
       ;;
     --web)
       WEB_FLAG=1
@@ -339,6 +364,7 @@ export ANDY_ROUTING_MODE
 export ANDY_LANGUAGE
 export ANDY_STT_MODEL
 export ANDY_STT_COMPUTE_TYPE
+export ANDY_STT_HOTWORDS
 export ANDY_TTS_BACKEND
 export ANDY_TTS_VOICE_ID
 export ANDY_TTS_VOICE_EN
@@ -364,6 +390,9 @@ export ANDY_FACE_CAMERA_INDEX
 export ANDY_WEB_SEARCH
 export ANDY_WEB_MAX_RESULTS
 export ANDY_WEB_REGION
+export ANDY_STREAM_TTS
+export ANDY_WAKE_CHIME
+export ANDY_WAKE_WORDS
 export CLASSAI_BASE_URL
 export CLASSAI_API_KEY
 export CLASSAI_MODEL
@@ -394,6 +423,9 @@ if [[ -n "${TTS_VOICE_OVERRIDE}" ]]; then
 fi
 if [[ "${SPEAK_FLAG}" -eq 1 ]]; then
   ANDY_FLAGS+=("--speak")
+fi
+if [[ "${NO_STREAM_TTS_FLAG}" -eq 1 ]]; then
+  ANDY_FLAGS+=("--no-stream-tts")
 fi
 if [[ "${WEB_FLAG}" -eq 1 ]]; then
   ANDY_FLAGS+=("--web")
@@ -443,6 +475,7 @@ replacements = {
     "__PERSONA_PATH__": os.environ["PERSONA_PATH"],
     "__JARVIS_TIMEZONE__": os.environ["JARVIS_TIMEZONE"],
     "__ANDY_SPEECH_LANG__": os.environ["ANDY_SPEECH_LANG"],
+    "__ANDY_STT_MODEL__": os.environ["ANDY_STT_MODEL"],
 }
 for key, val in replacements.items():
     template = template.replace(key, val)
@@ -546,6 +579,16 @@ PY
     ;;
   voice)
     exec ${PY_BIN} -m openjarvis.stive.cli voice ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"}
+    ;;
+  listen)
+    L_ARGS=()
+    if [[ "${NO_CHIME_FLAG}" -eq 1 ]]; then
+      L_ARGS+=("--no-chime")
+    fi
+    if [[ -n "${WAKE_WORDS_OVERRIDE}" ]]; then
+      L_ARGS+=("--wake-words" "${WAKE_WORDS_OVERRIDE}")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli listen ${POSITIONAL[@]+"${POSITIONAL[@]}"} ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"} ${L_ARGS[@]+"${L_ARGS[@]}"}
     ;;
   speak)
     SPEAK_ARGS=()

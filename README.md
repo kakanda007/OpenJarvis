@@ -7,7 +7,7 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 
 ---
 
-## Fitur Aktif (Fase 0 – 3.3)
+## Fitur Aktif (Fase 0 – 4)
 
 ### 1. 3-Tier Hybrid Routing (`auto` / `ollama` / `classai`)
 - **Tier 0 — Deterministik Lokal (0 token, ~1–170 ms):** waktu & tanggal, jam dunia 20+ kota (Sydney, Tokyo, London, dll.), status baterai/RAM/disk MacBook, IP lokal, kontrol volume, buka aplikasi macOS (`apple music`, Finder, dll.), status Git, serta perintah memori & profil.
@@ -15,7 +15,7 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 - **Tier 2 — LLM Cloud (ClassAI Router `https://router.classai.id/v1`):** tugas berat/reasoning lewat endpoint OpenAI-compatible dengan parameter `CLASSAI_API_KEY` dan `CLASSAI_MODEL` (default: `claude-sonnet-5.5`).
 
 ### 2. Suara Pria 4 Bahasa (`id` default, `en`, `ja`, `jv` / Basa Jawa)
-- **Default terkunci ke Bahasa Indonesia (`id`)** agar STT `faster-whisper/small` (`int8`, ~1.5–2.1 dtk warm) tidak salah menangkap frasa pendek sebagai bahasa lain. Bisa diganti kapan saja ke bahasa lain atau mode **multi-bahasa (`auto`/`multi`)** lewat `./scripts/stive_hybrid.sh lang` atau `/lang default <bahasa>`.
+- **Default terkunci ke Bahasa Indonesia (`id`)** agar STT `faster-whisper/large-v3-turbo` (`int8` + `hotwords`) tidak salah menangkap ucapan pendek sebagai bahasa lain. Bisa diganti kapan saja ke bahasa lain atau mode **multi-bahasa (`auto`/`multi`)** lewat `./scripts/stive_hybrid.sh lang` atau `/lang default <bahasa>`.
 - **Opsi 1 TTS Gratis (`edge-tts`):** suara pria `id-ID-ArdiNeural` (ID), `en-GB-RyanNeural` (EN), `ja-JP-KeitaNeural` (JA), `jv-ID-DimasNeural` (Jawa).
 - **Opsi 2 TTS (`classai`):** via `POST /v1/audio/speech` — mendukung `elevenlabs-v4-turbo` (termasuk **Basa Jawa**) dan `openai-tts-mini` (`onyx`, hemat kredit). Cek katalog suara gratis lewat `./scripts/stive_hybrid.sh voices`.
 - **Male-Only Voice Lock & Telemetry:** memblokir fallback suara perempuan (macOS `Damayanti`/`Kyoko` dan Piper ID perempuan) serta menampilkan waktu `loading TTS`, `ketik→speak`, dan durasi audio.
@@ -30,9 +30,14 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 - Mendukung multi-sampel `--append` (misalnya wajah tanpa kacamata + pakai kacamata) dan flag `--face-auth` saat memulai `chat` atau `voice`.
 
 ### 5. Hybrid Web Search Real-Time (Fase 3.3)
-- Menggunakan **`ddgs`** (DuckDuckGo Search) yang sudah terpasang di `.venv` — **gratis & tanpa API key**.
+- Menggunakan **`ddgs`** (DuckDuckGo Search) yang sudah terpasang di `.venv` — **gratis & tanpa API key**, ditambah **Open-Meteo** gratis untuk cuaca real-time.
 - Otomatis aktif untuk pertanyaan real-time (*cuaca*, *kurs*, *harga*, *berita hari ini*, *rilis terbaru*) atau paksa lewat `@web`, `search`, `--web`, dan `/search`.
 - Dilengkapi perlindungan privasi (`@local`, `pribadi`, `rahasia`, `offline` tidak pernah dikirim ke internet) serta pembersihan URL mentah pada TTS.
+
+### 6. Wake Word (*"Hey Andy"*) + Streaming TTS (Fase 4)
+- **Hands-free tanpa `[Enter]`:** standby ringan berbasis energi (RMS); `faster-whisper` hanya dipanggil saat ada suara.
+- **Kontrol penuh start/stop/pause/resume/off:** lewat CLI (`listen start|pause|resume|stop|off|status`), slash command (`/stop`, `/pause`, `/start`, `/exit`), maupun suara (*"stop listening"*, *"berhenti dengar"*, *"hey andy exit"*). Mikrofon macOS benar-benar dilepas saat *paused*.
+- **Streaming TTS per kalimat:** mulai berbicara sejak kalimat pertama selesai di-stream LLM (`SentenceChunker` aman untuk angka `26.4°C`, `Rp18.420`, versi `3.15.3`).
 
 ---
 
@@ -92,8 +97,13 @@ ollama pull qwen2.5:3b
 ./scripts/stive_hybrid.sh ask --speak "kalo di sydney jam berapa ya"
 ./scripts/stive_hybrid.sh chat --speak --face-auth
 
-# Mode suara Push-to-Talk (ID / EN / JA / JV)
+# Mode suara Push-to-Talk & Wake Word hands-free ("Hey Andy")
 ./scripts/stive_hybrid.sh voice --face-auth
+./scripts/stive_hybrid.sh listen start
+./scripts/stive_hybrid.sh listen pause    # Tutup mikrofon (OFF sementara)
+./scripts/stive_hybrid.sh listen resume   # Buka mikrofon lagi (ON)
+./scripts/stive_hybrid.sh listen stop     # Matikan listener (alias: listen off)
+./scripts/stive_hybrid.sh listen status
 
 # Tes TTS & lihat daftar suara ClassAI Router (gratis)
 ./scripts/stive_hybrid.sh speak --tts-backend edge --lang id "Halo Bos, ANDY siap membantu."
@@ -119,7 +129,7 @@ ollama pull qwen2.5:3b
 ./scripts/stive_hybrid.sh ask "cuaca di Jakarta hari ini"
 ```
 
-> **Catatan singkat:** Di dalam `chat`/`voice`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang id|auto|en|ja|jv`, `/lang default <bahasa>`, `/speak on|off`, `/tts auto|edge|classai|piper`, `/search <kata>`, `/web auto|off`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/exit`.
+> **Catatan singkat:** Di dalam `chat`/`voice`/`listen`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang id|auto|en|ja|jv`, `/lang default <bahasa>`, `/speak on|off`, `/stream on|off`, `/tts auto|edge|classai|piper`, `/search <kata>`, `/web auto|off`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/stop`, `/start`, `/exit`.
 
 ---
 
@@ -131,11 +141,11 @@ ollama pull qwen2.5:3b
 - [Fase 3.1 — Memori Jangka Panjang Lokal](docs/STIVE_PHASE3_MEMORY.md)
 - [Fase 3.2 — Face Recognition Lokal Offline](docs/STIVE_PHASE3_FACE.md)
 - [Fase 3.3 — Hybrid Web Search (`ddgs`)](docs/STIVE_PHASE3_SEARCH.md)
+- [Fase 4 — Wake Word ("Hey Andy") & Streaming TTS](docs/STIVE_PHASE4_WAKE_STREAM.md)
 
 ### Roadmap Berikutnya
 - Aksi produktivitas macOS (clipboard, Apple Notes/Reminders/Calendar) + MCP.
-- Wake word hands-free (*"Hey Andy"*).
-- Morning briefing & automasi proaktif (*Ultron Layer*).
+- Morning briefing & automasi proaktif (*Ultron Layer*) + Telegram Bot.
 
 ---
 

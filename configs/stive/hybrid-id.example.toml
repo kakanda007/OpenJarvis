@@ -48,7 +48,7 @@ enabled = true
 
 [speech]
 backend = "auto"
-model = "small"
+model = "__ANDY_STT_MODEL__"
 language = "__ANDY_SPEECH_LANG__"
 device = "auto"
 compute_type = "int8"

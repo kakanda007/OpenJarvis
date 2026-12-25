@@ -1,0 +1,219 @@
+"""Unit tests for ANDY Phase 4: Wake Word ('Hey Andy'), Listen Controls, & Streaming TTS."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from openjarvis.stive.cli import _handle_chat_slash_command
+from openjarvis.stive.router import HybridRouter
+from openjarvis.stive.voice import SentenceChunker, StreamingTTSPlayer, TrilingualTTS
+from openjarvis.stive.wake import (
+    ListenStateStore,
+    is_exit_listener_phrase,
+    is_stop_listening_phrase,
+    match_wake_phrase,
+)
+
+
+def test_sentence_chunker_protects_numbers_and_abbrevs():
+    chunker = SentenceChunker(min_chars=24, max_chars=200)
+    tokens = [
+        "Hari ini suhu Jakarta 26.4°C dan kurs Rp18.420. ",
+        "Versi Python terbaru adalah 3.15.3 menurut Dr. Budi di Jl. Sudirman. ",
+        "Terima kasih sudah menunggu.",
+    ]
+    out: list[str] = []
+    for tok in tokens:
+        out.extend(chunker.feed(tok))
+    out.extend(chunker.flush())
+
+    assert len(out) == 3
+    assert "26.4°C" in out[0] and "Rp18.420." in out[0]
+    assert "3.15.3" in out[1] and "Dr. Budi" in out[1] and "Jl. Sudirman." in out[1]
+    assert out[2] == "Terima kasih sudah menunggu."
+
+
+def test_sentence_chunker_japanese_and_partial_tokens():
+    chunker = SentenceChunker()
+    out: list[str] = []
+    for ch in "こんにちは、ボスの手伝いをします。何かありますか？":
+        out.extend(chunker.feed(ch))
+    out.extend(chunker.flush())
+    assert len(out) == 2
+    assert out[0].endswith("。")
+    assert out[1].endswith("？")
+
+
+def test_streaming_tts_player_orders_segments_and_cleans_files(tmp_path: Path):
+    played: list[str] = []
+    created_files: list[Path] = []
+
+    def fake_synth(text: str, lang: str):
+        if "gagal" in text:
+            raise RuntimeError("boom")
+        p = tmp_path / f"seg_{len(created_files)}.mp3"
+        p.write_bytes(b"FAKE")
+        created_files.append(p)
+        return ("edge-tts", "id", "id-ID-ArdiNeural", p, 12.5)
+
+    def fake_play(backend, lang, voice, audio_path, spoken):
+        played.append(spoken)
+
+    tts = TrilingualTTS(backend="edge")
+    player = StreamingTTSPlayer(tts, language="id", synth_fn=fake_synth, play_fn=fake_play)
+    player.submit("Kalimat pertama siap diputar.")
+    player.submit("Segmen ini gagal disintesis.")
+    player.submit("Kalimat kedua tetap berjalan.")
+    res = player.finish()
+
+    assert played == ["Kalimat pertama siap diputar.", "Kalimat kedua tetap berjalan."]
+    assert res.segments == 2
+    assert res.backend == "edge-tts"
+    assert res.voice == "id-ID-ArdiNeural"
+    assert res.first_audio_ms >= 0.0
+    assert len(player.errors) == 1
+    for p in created_files:
+        assert not p.exists()
+
+
+def test_match_wake_phrase_variants_and_non_matches():
+    w1 = match_wake_phrase("Hey Andy")
+    assert w1.matched and w1.wake_word == "hey andy" and w1.command == ""
+
+    w2 = match_wake_phrase("Hey Andy, cuaca di Jakarta hari ini?")
+    assert w2.matched and w2.wake_word == "hey andy" and w2.command == "cuaca di Jakarta hari ini"
+
+    w3 = match_wake_phrase("Halo Andi, jam berapa sekarang?")
+    assert w3.matched and w3.wake_word == "halo andi" and w3.command == "jam berapa sekarang"
+
+    w4 = match_wake_phrase("Andy, buka apple music")
+    assert w4.matched and w4.wake_word == "andy" and w4.command == "buka apple music"
+
+    w5 = match_wake_phrase("eh oke andy, kurs dollar hari ini")
+    assert w5.matched and w5.wake_word == "oke andy" and w5.command == "kurs dollar hari ini"
+
+    assert not match_wake_phrase("Hari ini cuaca cukup cerah di Bandung").matched
+    assert not match_wake_phrase("Saya sedang membangun asisten bernama Andy").matched
+
+
+def test_match_wake_phrase_tolerates_punctuation_and_phonetics():
+    p1 = match_wake_phrase("Hey, Andy.")
+    assert p1.matched and p1.command == ""
+
+    p2 = match_wake_phrase("Hai, Andi!")
+    assert p2.matched and p2.command == ""
+
+    p3 = match_wake_phrase("Halo, Andy, cuaca di Jakarta hari ini?")
+    assert p3.matched and p3.command == "cuaca di Jakarta hari ini"
+
+    p4 = match_wake_phrase("Hi, Andy! Jam berapa sekarang?")
+    assert p4.matched and p4.command == "Jam berapa sekarang"
+
+    p5 = match_wake_phrase("Hey, Endi.")
+    assert p5.matched and p5.command == ""
+
+    p6 = match_wake_phrase("Hey! Andy, buka apple music.")
+    assert p6.matched and p6.command == "buka apple music"
+
+    assert is_stop_listening_phrase("Hey, Andy, stop listening.")
+    assert is_stop_listening_phrase("stop mendengarkan")
+    assert is_stop_listening_phrase("Oke, stop.")
+    assert is_stop_listening_phrase("stop dulu")
+    assert is_stop_listening_phrase("listening off")
+    assert is_stop_listening_phrase("matikan listening")
+    assert is_stop_listening_phrase("andy stop")
+    assert is_stop_listening_phrase("Andy, stop!")
+    assert is_stop_listening_phrase("Hey, Andy, stop mendengarkan.")
+    assert is_exit_listener_phrase("Hey, Andy, exit.")
+
+
+def test_stop_and_exit_listening_phrases():
+    assert is_stop_listening_phrase("stop listening")
+    assert is_stop_listening_phrase("Berhenti mendengarkan.")
+    assert is_stop_listening_phrase("Hey Andy, tidur dulu")
+    assert is_stop_listening_phrase("andy off")
+    assert not is_stop_listening_phrase("jangan stop dulu ya")
+
+    assert is_exit_listener_phrase("Hey Andy exit")
+    assert is_exit_listener_phrase("matikan andy")
+    assert not is_exit_listener_phrase("exit")
+
+
+def test_listen_state_store_ipc_and_stale_cleanup(tmp_path: Path):
+    store = ListenStateStore(base_dir=tmp_path)
+    assert store.read_state() is None
+
+    store.write_state("listening", language="id", wake_words=("hey andy",), pid=os.getpid())
+    st = store.read_state()
+    assert st is not None and st["state"] == "listening" and st["language"] == "id"
+
+    assert store.send_command("pause") is True
+    assert store.pop_command() == "pause"
+    assert store.pop_command() is None
+
+    # Dead PID cleans itself up automatically
+    store.write_state("listening", language="id", wake_words=("hey andy",), pid=999999)
+    assert store.read_state() is None
+    assert not store.state_path.exists()
+
+
+def test_stream_slash_command_toggles_env():
+    router = HybridRouter(
+        local_model="qwen2.5:3b",
+        cloud_model="claude-sonnet-5.5",
+        routing_mode="auto",
+        ollama_health_fn=lambda: True,
+        classai_health_fn=lambda: True,
+    )
+    prev = os.environ.get("ANDY_STREAM_TTS")
+    try:
+        handled, _m, _ov, _l, _s, reply = _handle_chat_slash_command(
+            "/stream off", mode="auto", model_override=None, router=router
+        )
+        assert handled and os.environ["ANDY_STREAM_TTS"] == "false" and "OFF" in (reply or "")
+
+        handled, _m, _ov, _l, _s, reply = _handle_chat_slash_command(
+            "/stream on", mode="auto", model_override=None, router=router
+        )
+        assert handled and os.environ["ANDY_STREAM_TTS"] == "true" and "ON" in (reply or "")
+    finally:
+        if prev is None:
+            os.environ.pop("ANDY_STREAM_TTS", None)
+        else:
+            os.environ["ANDY_STREAM_TTS"] = prev
+
+
+def test_stt_large_v3_turbo_hotwords_and_nde_variants():
+    from openjarvis.stive.voice import DEFAULT_STT_HOTWORDS, DEFAULT_STT_MODEL, TrilingualSTT
+
+    assert DEFAULT_STT_MODEL == "large-v3-turbo"
+    assert is_stop_listening_phrase("Stop NDE")
+    assert is_stop_listening_phrase("Stop Nd")
+    w_nde = match_wake_phrase("Hey nde, cuaca Jakarta")
+    assert w_nde.matched and w_nde.command == "cuaca Jakarta"
+
+    captured: dict[str, object] = {}
+
+    class _FakeSeg:
+        text = "Hey Andy cuaca Jakarta"
+
+    class _FakeInfo:
+        language = "id"
+        language_probability = 0.99
+
+    class _FakeWhisper:
+        def transcribe(self, path, **kwargs):
+            captured["path"] = path
+            captured.update(kwargs)
+            return [_FakeSeg()], _FakeInfo()
+
+    stt = TrilingualSTT()
+    stt._model = _FakeWhisper()
+    res = stt.transcribe_file(Path("dummy.wav"), language="id", beam_size=4)
+    assert res.text == "Hey Andy cuaca Jakarta"
+    assert res.language == "id"
+    assert captured["beam_size"] == 4
+    assert captured["vad_filter"] is True
+    assert captured["vad_parameters"] == {"min_silence_duration_ms": 500, "speech_pad_ms": 400}
+    assert captured["hotwords"] == DEFAULT_STT_HOTWORDS

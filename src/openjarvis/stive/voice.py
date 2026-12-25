@@ -18,13 +18,16 @@ Supports two primary male TTS options plus safe offline fallback:
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import importlib.util
 import os
 import platform
+import queue
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import wave
 from dataclasses import dataclass
@@ -34,6 +37,11 @@ from typing import Any, Optional
 import httpx
 
 DEFAULT_LANGUAGE = "id"
+DEFAULT_STT_MODEL = "large-v3-turbo"
+DEFAULT_STT_HOTWORDS = (
+    "Hey Andy, Halo Andy, Stop Andy, Andy, cuaca, Jakarta, buka, kurs, berita, "
+    "stop listening, stop mendengarkan, Apple Music, Python"
+)
 SUPPORTED_LANGUAGES = ("id", "en", "ja", "jv")
 LANGUAGE_CHOICES = ("id", "auto", "en", "ja", "jv")
 LANGUAGE_LABELS: dict[str, str] = {
@@ -350,6 +358,126 @@ class SpeakResult:
     meta: dict[str, str] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class StreamSpeakResult:
+    """Aggregated timing metadata from :class:`StreamingTTSPlayer`."""
+
+    backend: str
+    language: str
+    voice: str
+    segments: int
+    first_audio_ms: float
+    total_play_ms: float
+    total_synth_ms: float
+
+
+_SYSTEM_CHIMES = {
+    "wake": "/System/Library/Sounds/Glass.aiff",
+    "start": "/System/Library/Sounds/Pop.aiff",
+    "resume": "/System/Library/Sounds/Pop.aiff",
+    "pause": "/System/Library/Sounds/Tink.aiff",
+    "stop": "/System/Library/Sounds/Tink.aiff",
+    "error": "/System/Library/Sounds/Basso.aiff",
+}
+
+
+def play_system_chime(kind: str = "wake", *, enabled: bool | None = None) -> bool:
+    """Play a brief macOS feedback chime without raising on failure."""
+    is_enabled = _env_bool("ANDY_WAKE_CHIME", default=True) if enabled is None else enabled
+    if not is_enabled or platform.system() != "Darwin" or shutil.which("afplay") is None:
+        return False
+    sound_path = _SYSTEM_CHIMES.get(kind, _SYSTEM_CHIMES["wake"])
+    if not Path(sound_path).is_file():
+        return False
+    try:
+        subprocess.run(["afplay", sound_path], check=False, shell=False)
+        return True
+    except Exception:
+        return False
+
+
+_ABBREV_END_RE = re.compile(
+    r"(?:\b(?:dr|mr|mrs|ms|prof|no|jl|st|hlm|dsb|dll|dkk|s\.d|a\.n|etc|vs)\.|(?:^|\s)\d+\.)$",
+    re.IGNORECASE,
+)
+_SENTENCE_BREAK_RE = re.compile(r"([.!?])(?=\s+|$)")
+_JA_BREAK_RE = re.compile(r"([。！？])")
+
+
+class SentenceChunker:
+    """Incrementally split streamed LLM tokens into speakable sentences.
+
+    Protects Indonesian currency/decimals (``Rp18.420``, ``26.4°C``), version
+    numbers (``3.15.3``), numbered list markers (``1.``), and common
+    abbreviations (``Dr.``, ``Jl.``, ``No.``) from premature splits.
+    """
+
+    def __init__(self, *, min_chars: int = 28, max_chars: int = 220) -> None:
+        self.min_chars = max(8, int(min_chars))
+        self.max_chars = max(self.min_chars + 20, int(max_chars))
+        self._buf = ""
+
+    def _find_split(self) -> Optional[int]:
+        buf = self._buf
+        # 1. Paragraph break
+        para_idx = buf.find("\n\n")
+        if para_idx != -1 and para_idx >= 1:
+            return para_idx + 2
+
+        # 2. Japanese sentence enders
+        for m in _JA_BREAK_RE.finditer(buf):
+            end = m.end()
+            if end >= 8:
+                return end
+
+        # 3. Single newline once buffer is substantial (list items / lines)
+        nl_idx = buf.find("\n")
+        if nl_idx != -1 and nl_idx >= 45:
+            return nl_idx + 1
+
+        # 4. Latin sentence enders (. ! ?) followed by whitespace
+        for m in _SENTENCE_BREAK_RE.finditer(buf):
+            end = m.end()
+            # Only split on trailing punctuation once whitespace confirms it isn't a decimal/version mid-token.
+            if end >= len(buf) or not buf[end].isspace():
+                continue
+            prefix = buf[:end].rstrip()
+            if len(prefix) < self.min_chars:
+                continue
+            if _ABBREV_END_RE.search(prefix):
+                continue
+            return end + 1
+
+        # 5. Soft length fallback at last whitespace boundary
+        if len(buf) >= self.max_chars:
+            cut = buf.rfind(" ", self.min_chars, self.max_chars)
+            if cut != -1:
+                return cut + 1
+            return self.max_chars
+
+        return None
+
+    def feed(self, token: str) -> list[str]:
+        if not token:
+            return []
+        self._buf += token
+        emitted: list[str] = []
+        while True:
+            split_at = self._find_split()
+            if split_at is None:
+                break
+            chunk = self._buf[:split_at].strip()
+            self._buf = self._buf[split_at:]
+            if chunk:
+                emitted.append(chunk)
+        return emitted
+
+    def flush(self) -> list[str]:
+        rem = self._buf.strip()
+        self._buf = ""
+        return [rem] if rem else []
+
+
 class TrilingualTTS:
     """Male-first TTS engine supporting ID, EN, JA, and JV (Option 1 Edge / Option 2 ClassAI)."""
 
@@ -628,6 +756,81 @@ class TrilingualTTS:
             return "default"
         return voice
 
+    def synthesize_segment(
+        self,
+        text: str,
+        *,
+        language: str = "auto",
+        model_override: str | None = None,
+        voice_override: str | None = None,
+    ) -> tuple[str, str, str, Optional[Path], float]:
+        """Synthesize one cleaned sentence to a temp audio file without playing it.
+
+        Returns ``(backend, resolved_lang, voice, audio_path_or_none, synth_ms)``.
+        """
+        resolved_lang = detect_language(text, preferred=language)
+        spoken = clean_text_for_tts(text)
+        if not spoken:
+            return ("none", resolved_lang, "", None, 0.0)
+
+        if self.backend == "classai":
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+                tmp_mp3 = Path(tf.name)
+            try:
+                t_synth = time.perf_counter()
+                _, voice, meta = self.synthesize_classai_to_file(
+                    spoken,
+                    language=resolved_lang,
+                    out_path=tmp_mp3,
+                    model=model_override,
+                    voice=voice_override,
+                )
+                synth_ms = (time.perf_counter() - t_synth) * 1000.0
+                return ("classai", resolved_lang, f"{meta['model']}/{voice}", tmp_mp3, synth_ms)
+            except Exception:
+                tmp_mp3.unlink(missing_ok=True)
+                raise
+
+        if self.backend in ("edge", "auto"):
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+                tmp_mp3 = Path(tf.name)
+            try:
+                t_synth = time.perf_counter()
+                _, voice = self.synthesize_to_file(
+                    spoken,
+                    language=resolved_lang,
+                    out_path=tmp_mp3,
+                    voice_override=voice_override,
+                )
+                synth_ms = (time.perf_counter() - t_synth) * 1000.0
+                return ("edge-tts", resolved_lang, voice, tmp_mp3, synth_ms)
+            except Exception:
+                tmp_mp3.unlink(missing_ok=True)
+                if self.backend == "edge":
+                    raise
+
+        if self.backend in ("piper", "auto"):
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                tmp_wav = Path(tf.name)
+            try:
+                t_synth = time.perf_counter()
+                _, piper_voice = self.synthesize_piper_to_wav(
+                    spoken,
+                    language=resolved_lang,
+                    out_wav=tmp_wav,
+                )
+                synth_ms = (time.perf_counter() - t_synth) * 1000.0
+                return ("piper", resolved_lang, piper_voice, tmp_wav, synth_ms)
+            except Exception:
+                tmp_wav.unlink(missing_ok=True)
+                if self.backend == "piper":
+                    raise
+
+        if self.backend == "say" or resolved_lang in _MACOS_MALE_SAY_LANGS or self.allow_female_say:
+            return ("say", resolved_lang, self._say_voice_for_language(resolved_lang), None, 0.0)
+
+        return ("none", resolved_lang, "no-male-offline-voice", None, 0.0)
+
     def speak(
         self,
         text: str,
@@ -755,6 +958,140 @@ class TrilingualTTS:
         )
 
 
+_STREAM_SENTINEL = object()
+
+
+class StreamingTTSPlayer:
+    """Two-thread pipelined TTS player (synthesize sentence N+1 while playing N)."""
+
+    def __init__(
+        self,
+        tts: TrilingualTTS,
+        *,
+        language: str = "auto",
+        model_override: str | None = None,
+        voice_override: str | None = None,
+        t0: float | None = None,
+        synth_fn: Any = None,
+        play_fn: Any = None,
+    ) -> None:
+        self.tts = tts
+        self.language = language
+        self.model_override = model_override
+        self.voice_override = voice_override
+        self._t0 = t0 if t0 is not None else time.perf_counter()
+        self._synth_fn = synth_fn
+        self._play_fn = play_fn
+        self._text_q: queue.Queue[Any] = queue.Queue()
+        self._audio_q: queue.Queue[Any] = queue.Queue(maxsize=3)
+        self._synth_thread: Optional[threading.Thread] = None
+        self._play_thread: Optional[threading.Thread] = None
+        self._started = False
+        self._backend = "none"
+        self._voice = ""
+        self._lang = language if language in SUPPORTED_LANGUAGES else "id"
+        self._segments = 0
+        self._first_audio_ms = 0.0
+        self._total_play_ms = 0.0
+        self._total_synth_ms = 0.0
+        self.errors: list[str] = []
+
+    def start(self) -> None:
+        if self._started:
+            return
+        self._started = True
+        self._synth_thread = threading.Thread(target=self._synth_worker, daemon=True)
+        self._play_thread = threading.Thread(target=self._play_worker, daemon=True)
+        self._synth_thread.start()
+        self._play_thread.start()
+
+    def submit(self, sentence: str) -> None:
+        if not self._started:
+            self.start()
+        spoken = clean_text_for_tts(sentence)
+        if spoken:
+            self._text_q.put(spoken)
+
+    def _synth_worker(self) -> None:
+        try:
+            while True:
+                item = self._text_q.get()
+                if item is _STREAM_SENTINEL:
+                    break
+                spoken = str(item)
+                try:
+                    if self._synth_fn is not None:
+                        backend, lang, voice, audio_path, synth_ms = self._synth_fn(
+                            spoken, self.language
+                        )
+                    else:
+                        backend, lang, voice, audio_path, synth_ms = self.tts.synthesize_segment(
+                            spoken,
+                            language=self.language,
+                            model_override=self.model_override,
+                            voice_override=self.voice_override,
+                        )
+                    self._audio_q.put((backend, lang, voice, audio_path, spoken, float(synth_ms)))
+                except Exception as exc:
+                    self.errors.append(str(exc))
+        finally:
+            self._audio_q.put(_STREAM_SENTINEL)
+
+    def _play_worker(self) -> None:
+        while True:
+            item = self._audio_q.get()
+            if item is _STREAM_SENTINEL:
+                break
+            backend, lang, voice, audio_path, spoken, synth_ms = item
+            try:
+                if backend == "none":
+                    if self._backend == "none":
+                        self._lang = lang
+                        self._voice = voice
+                    continue
+                if self._first_audio_ms == 0.0:
+                    self._first_audio_ms = (time.perf_counter() - self._t0) * 1000.0
+                    self._backend = backend
+                    self._lang = lang
+                    self._voice = voice
+                self._total_synth_ms += synth_ms
+                t_play = time.perf_counter()
+                if self._play_fn is not None:
+                    self._play_fn(backend, lang, voice, audio_path, spoken)
+                elif backend == "say":
+                    self.tts._speak_macos_say(spoken, lang)
+                elif audio_path is not None:
+                    self.tts._play_audio(audio_path)
+                self._total_play_ms += (time.perf_counter() - t_play) * 1000.0
+                self._segments += 1
+            except Exception as exc:
+                self.errors.append(str(exc))
+            finally:
+                if audio_path is not None:
+                    try:
+                        Path(audio_path).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+    def finish(self) -> StreamSpeakResult:
+        if self._started:
+            self._text_q.put(_STREAM_SENTINEL)
+            if self._synth_thread is not None:
+                self._synth_thread.join()
+            if self._play_thread is not None:
+                self._play_thread.join()
+            self._started = False
+        return StreamSpeakResult(
+            backend=self._backend,
+            language=self._lang,
+            voice=self._voice,
+            segments=self._segments,
+            first_audio_ms=self._first_audio_ms,
+            total_play_ms=self._total_play_ms,
+            total_synth_ms=self._total_synth_ms,
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class TranscriptionResult:
     """Result from local ``faster-whisper`` transcription."""
@@ -773,12 +1110,18 @@ class TrilingualSTT:
         model_size: str | None = None,
         compute_type: str | None = None,
         device: str = "cpu",
+        hotwords: str | None = None,
     ) -> None:
-        self.model_size = (model_size or os.environ.get("ANDY_STT_MODEL") or "small").strip()
+        self.model_size = (model_size or os.environ.get("ANDY_STT_MODEL") or DEFAULT_STT_MODEL).strip()
         self.compute_type = (
             compute_type or os.environ.get("ANDY_STT_COMPUTE_TYPE") or "int8"
         ).strip()
         self.device = device
+        self.hotwords = (
+            hotwords
+            if hotwords is not None
+            else os.environ.get("ANDY_STT_HOTWORDS", DEFAULT_STT_HOTWORDS)
+        ).strip()
         self._model: Any = None
 
     def _ensure_model(self) -> Any:
@@ -803,15 +1146,21 @@ class TrilingualSTT:
         audio_path: Path,
         *,
         language: str = DEFAULT_LANGUAGE,
+        beam_size: int = 5,
+        hotwords: str | None = None,
     ) -> TranscriptionResult:
         model = self._ensure_model()
         whisper_lang = to_whisper_lang(language)
-        segments, info = model.transcribe(
-            str(audio_path),
-            language=whisper_lang,
-            vad_filter=True,
-            beam_size=5,
-        )
+        active_hotwords = (hotwords if hotwords is not None else self.hotwords).strip() or None
+        kwargs: dict[str, Any] = {
+            "language": whisper_lang,
+            "vad_filter": True,
+            "vad_parameters": {"min_silence_duration_ms": 500, "speech_pad_ms": 400},
+            "beam_size": max(1, int(beam_size)),
+        }
+        if active_hotwords:
+            kwargs["hotwords"] = active_hotwords
+        segments, info = model.transcribe(str(audio_path), **kwargs)
         text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
         detected = normalize_whisper_lang(whisper_lang or getattr(info, "language", DEFAULT_LANGUAGE))
         prob = float(getattr(info, "language_probability", 1.0) or 0.0)
@@ -840,7 +1189,9 @@ def record_until_silence(
             threshold = 0.015
 
     chunk_frames = int(sample_rate * 0.1)  # 100 ms frames
+    pre_roll: deque[Any] = deque(maxlen=5)  # 500 ms pre-roll to avoid clipping first syllable
     chunks: list[Any] = []
+    speech_chunks = 0
     started_speaking = False
     silence_elapsed = 0.0
     t_start = time.monotonic()
@@ -859,24 +1210,37 @@ def record_until_silence(
                 elapsed = now - t_start
 
                 if rms >= threshold:
+                    speech_chunks += 1
                     if not started_speaking:
                         started_speaking = True
+                        chunks.extend(pre_roll)
+                        pre_roll.clear()
                     silence_elapsed = 0.0
                     chunks.append(data.copy())
                 elif started_speaking:
+                    if speech_chunks < 2:
+                        # Ignore brief single-chunk (<200 ms) ambient clicks/taps.
+                        started_speaking = False
+                        speech_chunks = 0
+                        pre_roll.extend(chunks[-5:])
+                        chunks.clear()
+                        silence_elapsed = 0.0
+                        continue
                     silence_elapsed += 0.1
                     chunks.append(data.copy())
                     if silence_elapsed >= silence_seconds:
                         break
-                elif elapsed >= wait_for_speech_seconds:
-                    break
+                else:
+                    pre_roll.append(data.copy())
+                    if elapsed >= wait_for_speech_seconds:
+                        break
 
                 if elapsed >= max_seconds:
                     break
     except KeyboardInterrupt:
         pass
 
-    if not started_speaking or not chunks:
+    if not started_speaking or speech_chunks < 2 or not chunks:
         return False
 
     audio = np.concatenate(chunks, axis=0)
@@ -888,11 +1252,16 @@ def record_until_silence(
 
 __all__ = [
     "DEFAULT_LANGUAGE",
+    "DEFAULT_STT_HOTWORDS",
+    "DEFAULT_STT_MODEL",
     "LANGUAGE_CHOICES",
     "LANGUAGE_LABELS",
     "SUPPORTED_LANGUAGES",
     "SUPPORTED_TTS_BACKENDS",
+    "SentenceChunker",
     "SpeakResult",
+    "StreamSpeakResult",
+    "StreamingTTSPlayer",
     "TranscriptionResult",
     "TrilingualSTT",
     "TrilingualTTS",
@@ -905,6 +1274,7 @@ __all__ = [
     "normalize_language_preference",
     "normalize_whisper_lang",
     "piper_hf_paths",
+    "play_system_chime",
     "record_until_silence",
     "to_whisper_lang",
     "voice_dependency_status",
