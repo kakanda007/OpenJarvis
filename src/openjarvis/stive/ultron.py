@@ -398,7 +398,7 @@ def format_health_report(health: SystemHealth) -> str:
         for alert in health.alerts:
             lines.append(f"- {alert}")
     else:
-        lines.append("\nStatus   : Semua sistem normal, Bos.")
+        lines.append("\nStatus   : Semua sistem normal, Ka.")
     return "\n".join(lines)
 
 
@@ -542,7 +542,7 @@ def build_briefing(
     store.ensure_initialized()
     profile_md = store.read_profile()
     user_name = _extract_profile_field(profile_md, "Nama")
-    call_name = _extract_profile_field(profile_md, "Panggilan") or "Bos"
+    call_name = _extract_profile_field(profile_md, "Panggilan") or "Ka"
     greet_target = f"{call_name} {user_name}" if user_name else call_name
 
     target_city = (city or os.environ.get("ANDY_DEFAULT_CITY") or "Jakarta").strip()

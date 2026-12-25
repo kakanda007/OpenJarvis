@@ -544,7 +544,7 @@ def _handle_chat_slash_command(
             model_override,
             lang,
             speak_enabled,
-            f"Siap Bos, disimpan ke memori (#{entry.id}): {entry.content}",
+            f"Siap Ka, disimpan ke memori (#{entry.id}): {entry.content}",
         )
 
     if user_input == "/memory" or user_input.startswith("/memory "):
@@ -1060,7 +1060,7 @@ def _process_single_turn(
                 history.pop()
             if emitted_any:
                 print()
-            print(f"{prefix_output}Maaf Bos, terjadi kendala: {exc}", file=sys.stderr)
+            print(f"{prefix_output}Maaf Ka, terjadi kendala: {exc}", file=sys.stderr)
             return 1
 
         for tail in chunker.flush():
@@ -1091,7 +1091,7 @@ def _process_single_turn(
     except Exception as exc:
         if history is not None:
             history.pop()
-        print(f"{prefix_output}Maaf Bos, terjadi kendala: {exc}", file=sys.stderr)
+        print(f"{prefix_output}Maaf Ka, terjadi kendala: {exc}", file=sys.stderr)
         return 1
 
     if history is not None:
@@ -1410,7 +1410,7 @@ def _verify_face_gate(
         greeting = (
             f"Welcome back, Boss {res.name}. All systems are ready."
             if lang_pref == "en"
-            else f"Selamat datang kembali, Bos {res.name}. Semua sistem siap."
+            else f"Selamat datang kembali, Ka {res.name}. Semua sistem siap."
         )
         print(f"[FACE · OK · {res.name} · skor={res.score:.3f}/{res.threshold:.2f} · {res.latency_ms:.0f} ms]")
         print(f"ANDY > {greeting}")
@@ -1486,7 +1486,7 @@ def _cmd_face(args: argparse.Namespace) -> int:
             greeting = (
                 f"Welcome back, Boss {res.name}. All systems are ready."
                 if lang_pref == "en"
-                else f"Selamat datang kembali, Bos {res.name}. Semua sistem siap."
+                else f"Selamat datang kembali, Ka {res.name}. Semua sistem siap."
             )
             print(f"[FACE · OK · {res.name} · skor={res.score:.3f}/{res.threshold:.2f} · {res.latency_ms:.0f} ms]")
             print(greeting)
@@ -1517,7 +1517,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
             return 1
     history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
 
-    print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
+    print("ANDY siap membantu, Ka. Ketik '/exit' keluar, '/status', 'bantuan',")
     print("  '/mode auto|ollama|classai', '/model <nama-model>' ('/model reset'),")
     print("  '/lang id|auto|en|ja|jv', '/lang default <bahasa>', '/speak on|off', '/tts auto|edge|classai|piper',")
     print("  '/search <kata>', '/web auto|off', '/remember <fakta>', '/memory [kata]', '/forget <id>', '/profile [Field: Nilai]'.")
@@ -1531,17 +1531,17 @@ def _cmd_chat(args: argparse.Namespace) -> int:
         try:
             user_input = input("Anda > ").strip()
         except (EOFError, KeyboardInterrupt):
-            print("\nANDY > Sampai jumpa, Bos.")
+            print("\nANDY > Sampai jumpa, Ka.")
             return 0
 
         if not user_input:
             continue
         if user_input in ("/exit", "/quit", "keluar"):
-            print("ANDY > Sampai jumpa, Bos.")
+            print("ANDY > Sampai jumpa, Ka.")
             return 0
         if user_input == "/clear":
             history = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
-            print("ANDY > Riwayat percakapan sudah dibersihkan, Bos.")
+            print("ANDY > Riwayat percakapan sudah dibersihkan, Ka.")
             continue
         if user_input == "/status":
             _cmd_status(args)
@@ -1628,7 +1628,7 @@ def _cmd_voice(args: argparse.Namespace) -> int:
         warm_s = stt.warmup()
         print(f"✅ Model STT siap ({warm_s:.1f} dtk).")
     except KeyboardInterrupt:
-        print("\nANDY > Warmup dibatalkan. Sampai jumpa, Bos.")
+        print("\nANDY > Warmup dibatalkan. Sampai jumpa, Ka.")
         return 0
     except Exception as exc:
         print(f"Error menyiapkan STT: {exc}", file=sys.stderr)
@@ -1639,15 +1639,15 @@ def _cmd_voice(args: argparse.Namespace) -> int:
         try:
             typed = input("[Enter = Bicara | ketik teks] > ").strip()
         except (EOFError, KeyboardInterrupt):
-            print("\nANDY > Sampai jumpa, Bos.")
+            print("\nANDY > Sampai jumpa, Ka.")
             return 0
 
         if typed in ("/exit", "/quit", "keluar"):
-            print("ANDY > Sampai jumpa, Bos.")
+            print("ANDY > Sampai jumpa, Ka.")
             return 0
         if typed == "/clear":
             history = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
-            print("ANDY > Riwayat percakapan sudah dibersihkan, Bos.")
+            print("ANDY > Riwayat percakapan sudah dibersihkan, Ka.")
             continue
         if typed == "/status":
             _cmd_status(args)
@@ -1727,7 +1727,7 @@ def _cmd_voice(args: argparse.Namespace) -> int:
 
         print(f"Anda [{res.language} · {stt_ms:.0f} ms] > {res.text}")
         if _is_voice_exit_phrase(res.text):
-            print("ANDY > Sampai jumpa, Bos.")
+            print("ANDY > Sampai jumpa, Ka.")
             return 0
         effective_lang = lang_pref if lang_pref in SUPPORTED_LANGUAGES else res.language
         _process_single_turn(
@@ -1909,7 +1909,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
                 play_system_chime("pause", enabled=chime_enabled)
                 print("🔇 Listening OFF (mikrofon ditutup). Ketik '/start' atau jalankan 'listen resume' untuk mulai lagi.")
                 if speak_notice:
-                    _speak_safely(tts, "Siap Bos, saya berhenti mendengarkan.", language="id", show_badge=False)
+                    _speak_safely(tts, "Siap Ka, saya berhenti mendengarkan.", language="id", show_badge=False)
         else:
             if pause_event.is_set():
                 pause_event.clear()
@@ -1932,7 +1932,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
             return
         if low == "/clear":
             history = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
-            print("ANDY > Riwayat percakapan sudah dibersihkan, Bos.")
+            print("ANDY > Riwayat percakapan sudah dibersihkan, Ka.")
             return
         if low == "/status":
             _cmd_status(args)
@@ -2024,8 +2024,8 @@ def _cmd_listen(args: argparse.Namespace) -> int:
 
             if is_exit_listener_phrase(res.text):
                 print(f"Anda [{res.language}] > {res.text}")
-                print("ANDY > Sampai jumpa, Bos.")
-                _speak_safely(tts, "Sampai jumpa, Bos.", language="id", show_badge=False)
+                print("ANDY > Sampai jumpa, Ka.")
+                _speak_safely(tts, "Sampai jumpa, Ka.", language="id", show_badge=False)
                 break
 
             if is_stop_listening_phrase(res.text):
@@ -2044,7 +2044,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
             if command_text:
                 print(f"👂 Wake ('{wm.wake_word}' · {stt_ms:.0f} ms) → {command_text}")
             else:
-                print(f"👂 Wake ('{wm.wake_word}') — Ya Bos, silakan bicara...")
+                print(f"👂 Wake ('{wm.wake_word}') — Ya Ka, silakan bicara...")
                 # Brief pause so the wake chime finishes before opening the mic.
                 time.sleep(0.25)
                 follow_wav: Optional[Path] = None
@@ -2074,8 +2074,8 @@ def _cmd_listen(args: argparse.Namespace) -> int:
                     print("ANDY > Suara belum tertangkap jelas, kembali ke standby (panggil 'Hey Andy' lagi).")
                     continue
                 if is_exit_listener_phrase(command_text):
-                    print("ANDY > Sampai jumpa, Bos.")
-                    _speak_safely(tts, "Sampai jumpa, Bos.", language="id", show_badge=False)
+                    print("ANDY > Sampai jumpa, Ka.")
+                    _speak_safely(tts, "Sampai jumpa, Ka.", language="id", show_badge=False)
                     break
                 if is_stop_listening_phrase(command_text):
                     _set_paused(True, speak_notice=True)
@@ -2106,7 +2106,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
         store.clear_state()
         signal.signal(signal.SIGINT, prev_sigint)
         signal.signal(signal.SIGTERM, prev_sigterm)
-    print("ANDY > Mode listening selesai. Sampai jumpa, Bos.")
+    print("ANDY > Mode listening selesai. Sampai jumpa, Ka.")
     return 0
 
 
@@ -2176,9 +2176,9 @@ def _cmd_ultron(args: argparse.Namespace) -> int:
                 ok, info = send_telegram_push(report)
                 print(f"[Telegram: {info}]" if ok else f"[Telegram warning: {info}]", file=sys.stderr)
             if args.speak:
-                _speak_safely(TrilingualTTS(backend=args.tts_backend), "Perhatian Bos. " + " ".join(health.alerts), language="id")
+                _speak_safely(TrilingualTTS(backend=args.tts_backend), "Perhatian Ka. " + " ".join(health.alerts), language="id")
         elif args.speak:
-            _speak_safely(TrilingualTTS(backend=args.tts_backend), "Semua sistem MacBook normal, Bos.", language="id")
+            _speak_safely(TrilingualTTS(backend=args.tts_backend), "Semua sistem MacBook normal, Ka.", language="id")
         return 0
 
     if action == "briefing":
@@ -2187,7 +2187,7 @@ def _cmd_ultron(args: argparse.Namespace) -> int:
             if not _verify_face_gate(speak_enabled=bool(args.speak), tts=tts, lang_pref="id"):
                 return 1
         if args.once_daily and store.briefing_done_today(tz_name=tz_name):
-            print("Briefing hari ini sudah pernah disampaikan, Bos.")
+            print("Briefing hari ini sudah pernah disampaikan, Ka.")
             return 0
 
         brief = build_briefing(
@@ -2346,7 +2346,7 @@ def _cmd_telegram(args: argparse.Namespace) -> int:
         return 0
 
     if action == "test-send":
-        msg = " ".join(args.text).strip() or "Halo Bos! Ini pesan tes dari ANDY di MacBook."
+        msg = " ".join(args.text).strip() or "Halo Ka! Ini pesan tes dari ANDY di MacBook."
         ok, info = send_telegram_push(msg)
         print(f"✅ {info}" if ok else f"Error: {info}", file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 1

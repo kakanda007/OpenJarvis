@@ -24,7 +24,7 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff]+")
 _DEFAULT_USER_MD = """# Profil Pengguna ANDY
 
 - **Nama**: (belum diisi)
-- **Panggilan**: Bos
+- **Panggilan**: Ka
 - **Zona Waktu**: Asia/Jakarta
 - **Bahasa**: Indonesia, English, 日本語, Basa Jawa
 - **Perangkat**: MacBook Pro Apple M1 (16 GB RAM)

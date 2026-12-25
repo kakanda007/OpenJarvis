@@ -110,9 +110,9 @@ ollama pull qwen2.5:3b
 ./scripts/stive_hybrid.sh listen status
 
 # Tes TTS & lihat daftar suara ClassAI Router (gratis)
-./scripts/stive_hybrid.sh speak --tts-backend edge --lang id "Halo Bos, ANDY siap membantu."
-./scripts/stive_hybrid.sh speak --tts-backend edge --lang jv "Sugeng enjang Bos, kula ANDY."
-./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model elevenlabs-v4-turbo --lang id "Halo Bos."
+./scripts/stive_hybrid.sh speak --tts-backend edge --lang id "Halo Ka, ANDY siap membantu."
+./scripts/stive_hybrid.sh speak --tts-backend edge --lang jv "Sugeng enjang Ka, kula ANDY."
+./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model elevenlabs-v4-turbo --lang id "Halo Ka."
 ./scripts/stive_hybrid.sh voices --model elevenlabs-v4 --gender pria
 
 # Kelola profil & memori lokal

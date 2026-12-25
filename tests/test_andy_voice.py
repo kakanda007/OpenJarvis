@@ -30,7 +30,7 @@ def test_clean_text_for_tts():
     assert "link" in cleaned
     assert "print(1)" not in cleaned
     assert "kode ditampilkan di layar" in cleaned
-    assert clean_text_for_tts("Selamat siang, Bos Stive.") == "Selamat siang, Bos Steve."
+    assert clean_text_for_tts("Selamat siang, Ka Stive.") == "Selamat siang, Ka Steve."
     assert clean_text_for_tts("Suasana festive hari ini.") == "Suasana festive hari ini."
 
 
@@ -147,7 +147,7 @@ def test_speak_returns_timing_result():
     tts = TrilingualTTS(backend="edge", voice_id="id-ID-ArdiNeural")
     tts.synthesize_to_file = lambda text, *, language, out_path, voice_override=None: ("id", "id-ID-ArdiNeural")
     tts._play_mp3 = lambda path: None
-    res = tts.speak("Halo Bos", language="id")
+    res = tts.speak("Halo Ka", language="id")
     assert res.backend == "edge-tts"
     assert res.language == "id"
     assert res.voice == "id-ID-ArdiNeural"
@@ -164,7 +164,7 @@ def test_auto_fallback_uses_piper_male_and_blocks_female_say():
     tts.synthesize_to_file = fail_edge
     tts.synthesize_piper_to_wav = lambda text, *, language, out_wav: ("id", "id_ID-news_tts-medium")
     tts._play_audio = lambda path: None
-    res = tts.speak("Halo Bos", language="id")
+    res = tts.speak("Halo Ka", language="id")
     assert res.backend == "piper"
     assert res.voice == "id_ID-news_tts-medium"
 
@@ -175,7 +175,7 @@ def test_auto_fallback_uses_piper_male_and_blocks_female_say():
     tts.synthesize_piper_to_wav = fail_piper
     say_called = {"flag": False}
     tts._speak_macos_say = lambda spoken, lang: (say_called.__setitem__("flag", True) or "Damayanti")
-    res_none = tts.speak("Halo Bos", language="id")
+    res_none = tts.speak("Halo Ka", language="id")
     assert res_none.backend == "none"
     assert say_called["flag"] is False
 
@@ -200,9 +200,9 @@ def test_tts_slash_command_switches_backend():
 
 
 def test_javanese_detection_and_tier0_command():
-    assert detect_language("Sugeng enjang Bos, jam pinten sakniki?") == "jv"
+    assert detect_language("Sugeng enjang Ka, jam pinten sakniki?") == "jv"
     assert detect_language("Matur nuwun sanget nggih") == "jv"
-    assert detect_language("Selamat siang Bos, jam berapa sekarang?") == "id"
+    assert detect_language("Selamat siang Ka, jam berapa sekarang?") == "id"
     assert normalize_whisper_lang("jw") == "jv"
     assert normalize_whisper_lang("jv") == "jv"
 
@@ -245,7 +245,7 @@ def test_classai_tts_synthesis_mock_and_openai_male_default(tmp_path=None):
         out_mp3 = Path(td) / "jv.mp3"
         with httpx.Client(transport=httpx.MockTransport(handler)) as mock_client:
             lang, voice, meta = tts.synthesize_classai_to_file(
-                "Sugeng enjang Bos, kula ANDY.",
+                "Sugeng enjang Ka, kula ANDY.",
                 language="jv",
                 out_path=out_mp3,
                 client=mock_client,

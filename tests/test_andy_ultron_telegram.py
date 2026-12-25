@@ -127,7 +127,7 @@ def test_build_briefing_and_cron_schedule(tmp_path: Path):
         health=health,
         now=dt,
     )
-    assert "Selamat pagi, Bos Stive" in brief.text
+    assert "Selamat pagi, Ka Stive" in brief.text
     assert "Cerah berawan, suhu 29°C." in brief.text
     assert "AI Indonesia Maju" in brief.text
     assert "Review PR OpenJarvis" in brief.text
@@ -159,10 +159,10 @@ def test_telegram_auth_guard_split_and_push():
         return httpx.Response(200, json={"ok": True})
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        ok, info = send_telegram_push("Halo Bos", bot_token="123:TEST", chat_id="999", client=client)
+        ok, info = send_telegram_push("Halo Ka", bot_token="123:TEST", chat_id="999", client=client)
     assert ok is True and "999" in info
     assert captured["url"] == "https://api.telegram.org/bot123:TEST/sendMessage"
-    assert captured["body"]["text"] == "Halo Bos"
+    assert captured["body"]["text"] == "Halo Ka"
 
     ok_fail, _ = send_telegram_push("Halo", bot_token="", chat_id="999")
     assert ok_fail is False

@@ -176,7 +176,7 @@ class AndyTelegramBridge:
 
     def _help_text(self) -> str:
         return (
-            "ANDY Telegram Bridge — Siap membantu dari HP, Bos!\n\n"
+            "ANDY Telegram Bridge — Siap membantu dari HP, Ka!\n\n"
             "Perintah:\n"
             "/briefing — Ringkasan cuaca, berita, memori & status MacBook\n"
             "/status — Cek baterai, RAM, SSD, Ollama & mode aktif\n"
@@ -200,14 +200,14 @@ class AndyTelegramBridge:
         raw = (text or "").strip()
         sess = self.get_session(chat_id)
         if not raw:
-            return "Kirim pesan atau voice note untuk mulai, Bos.", sess.lang
+            return "Kirim pesan atau voice note untuk mulai, Ka.", sess.lang
 
         if raw in ("/start", "/help"):
             return self._help_text(), "id"
 
         if raw == "/clear":
             sess.history.clear()
-            return "Riwayat percakapan Telegram sudah dibersihkan, Bos.", "id"
+            return "Riwayat percakapan Telegram sudah dibersihkan, Ka.", "id"
 
         if raw == "/status":
             health = check_system_health(repo_dir=self.repo_dir, fetch_upstream=False)
@@ -299,7 +299,7 @@ class AndyTelegramBridge:
             if not fact:
                 return "Format: /remember <fakta>", "id"
             entry = self.memory_store.add_memory(fact)
-            return f"Siap Bos, disimpan ke memori (#{entry.id}): {entry.content}", "id"
+            return f"Siap Ka, disimpan ke memori (#{entry.id}): {entry.content}", "id"
 
         if raw == "/memory" or raw.startswith("/memory "):
             parts = raw.split(None, 1)
@@ -396,7 +396,7 @@ class AndyTelegramBridge:
         try:
             answer, _elapsed_ms = self._invoke_llm(decision, msgs)
         except Exception as exc:
-            return f"Maaf Bos, terjadi kendala: {exc}", "id"
+            return f"Maaf Ka, terjadi kendala: {exc}", "id"
 
         sess.history.append(Message(role=Role.USER, content=llm_query))
         sess.history.append(Message(role=Role.ASSISTANT, content=answer))
@@ -542,7 +542,7 @@ class AndyTelegramBridge:
                 ogg_path.unlink(missing_ok=True)
 
             if not transcript:
-                await update.message.reply_text("Voice note kurang jelas, silakan ulangi, Bos.")
+                await update.message.reply_text("Voice note kurang jelas, silakan ulangi, Ka.")
                 return
 
             await update.message.reply_text(f"🎙️ \"{transcript}\"")

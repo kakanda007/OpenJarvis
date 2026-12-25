@@ -30,14 +30,14 @@ Mendukung **2 pilihan TTS utama (100% suara pria)** tanpa menyentuh file inti up
 ./scripts/stive_hybrid.sh voices --model elevenlabs-v4 --gender pria --search bowo
 
 # Opsi 1 (Gratis — edge-tts pria, termasuk Basa Jawa)
-./scripts/stive_hybrid.sh speak --tts-backend edge --lang id "Halo Bos, ANDY siap membantu."
-./scripts/stive_hybrid.sh speak --tts-backend edge --lang jv "Sugeng enjang Bos, kula ANDY."
+./scripts/stive_hybrid.sh speak --tts-backend edge --lang id "Halo Ka, ANDY siap membantu."
+./scripts/stive_hybrid.sh speak --tts-backend edge --lang jv "Sugeng enjang Ka, kula ANDY."
 ./scripts/stive_hybrid.sh voice --tts-backend edge
 
 # Opsi 2 (ClassAI Router — ElevenLabs v4 Turbo / OpenAI TTS)
-./scripts/stive_hybrid.sh speak --tts-backend classai --lang id "Halo Bos, ini suara ElevenLabs v4."
-./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model elevenlabs-v4-turbo --lang jv "Sugeng enjang Bos."
-./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model openai-tts-mini --tts-voice onyx --lang id "Halo Bos."
+./scripts/stive_hybrid.sh speak --tts-backend classai --lang id "Halo Ka, ini suara ElevenLabs v4."
+./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model elevenlabs-v4-turbo --lang jv "Sugeng enjang Ka."
+./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model openai-tts-mini --tts-voice onyx --lang id "Halo Ka."
 ./scripts/stive_hybrid.sh voice --tts-backend classai
 ```
 

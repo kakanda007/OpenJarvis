@@ -371,10 +371,10 @@ def _format_datetime(tz_name: str, lang: str) -> str:
             4: "Jemuwah", 5: "Setu", 6: "Ahad",
         }
         bulan = _INDONESIAN_MONTHS[now.month]
-        return f"Sakniki dinten {_jv_days[now.weekday()]}, {now.day} {bulan} {now.year}, jam {now:%H:%M:%S} {tz_label}, Bos."
+        return f"Sakniki dinten {_jv_days[now.weekday()]}, {now.day} {bulan} {now.year}, jam {now:%H:%M:%S} {tz_label}, Ka."
     hari = _INDONESIAN_DAYS[now.weekday()]
     bulan = _INDONESIAN_MONTHS[now.month]
-    return f"Sekarang hari {hari}, {now.day} {bulan} {now.year} pukul {now:%H:%M:%S} {tz_label}, Bos."
+    return f"Sekarang hari {hari}, {now.day} {bulan} {now.year} pukul {now:%H:%M:%S} {tz_label}, Ka."
 
 
 def _match_world_time(text: str) -> Optional[tuple[str, str, str]]:
@@ -441,7 +441,7 @@ def _format_world_time(city_label: str, target_tz_name: str, local_tz_name: str,
         selisih = f"sama dengan {local_label}"
     return (
         f"Di {city_label} sekarang hari {hari}, {now_target.day} {bulan} {now_target.year} "
-        f"pukul {now_target:%H:%M} {target_abbr} ({selisih}), Bos."
+        f"pukul {now_target:%H:%M} {target_abbr} ({selisih}), Ka."
     )
 
 
@@ -482,7 +482,7 @@ def _get_system_status(lang: str) -> str:
             f"- バッテリー: {batt}"
         )
     return (
-        "Laporan status MacBook saat ini, Bos:\n"
+        "Laporan status MacBook saat ini, Ka:\n"
         f"- CPU    : {cpu:.1f}%\n"
         f"- RAM    : {ram_used:.1f} / {ram_total:.1f} GB terpakai ({vm.percent:.0f}%)\n"
         f"- SSD    : {disk_free:.1f} GB kosong dari {disk_total:.1f} GB\n"
@@ -510,7 +510,7 @@ def _get_local_ip(lang: str) -> str:
                 return "Apologies, Sir. I could not detect the local IP address."
             if lang == "ja":
                 return "申し訳ありません。ローカルIPアドレスを取得できませんでした。"
-            return "Maaf Bos, alamat IP lokal tidak bisa dideteksi saat ini."
+            return "Maaf Ka, alamat IP lokal tidak bisa dideteksi saat ini."
     suffix = f" ({iface_label})" if iface_label else ""
     if lang == "en":
         return f"Local IP address{suffix}: {ip}"
@@ -538,7 +538,7 @@ def _set_mac_volume(level: int, lang: str) -> str:
             return f"Done, Sir. Volume set to {clamped}%."
         if lang == "ja":
             return f"承知しました。音量を {clamped}% に設定しました。"
-        return f"Siap Bos, volume diatur ke {clamped}%."
+        return f"Siap Ka, volume diatur ke {clamped}%."
     return f"Gagal mengatur volume: {err}"
 
 
@@ -552,7 +552,7 @@ def _set_mac_muted(muted: bool, lang: str) -> str:
             return "Audio muted, Sir." if muted else "Audio unmuted, Sir."
         if lang == "ja":
             return "オーディオをミュートしました。" if muted else "ミュートを解除しました。"
-        return "Siap Bos, audio dibisukan." if muted else "Siap Bos, audio dinyalakan kembali."
+        return "Siap Ka, audio dibisukan." if muted else "Siap Ka, audio dinyalakan kembali."
     return f"Gagal mengubah status mute: {err}"
 
 
@@ -583,7 +583,7 @@ def _open_allowlisted_app(app_name: str, lang: str) -> str:
             return f"Right away, Sir. Opening {app_name}."
         if lang == "ja":
             return f"承知しました。{app_name} を開きます。"
-        return f"Siap Bos, membuka {app_name}."
+        return f"Siap Ka, membuka {app_name}."
     return f"Gagal membuka {app_name}: {err}"
 
 
@@ -689,9 +689,9 @@ def match_command(
             elif lang == "ja":
                 msg = f"メモリー #{entry.id} に記憶しました：{entry.content}"
             elif lang == "jv":
-                msg = f"Nggih Bos, sampun kula simpen wonten memori (#{entry.id}): {entry.content}"
+                msg = f"Nggih Ka, sampun kula simpen wonten memori (#{entry.id}): {entry.content}"
             else:
-                msg = f"Siap Bos, sudah saya simpan ke memori (#{entry.id}): {entry.content}"
+                msg = f"Siap Ka, sudah saya simpan ke memori (#{entry.id}): {entry.content}"
             return CommandResult(handled=True, command_name="memory_add", response=msg, language=lang)
 
     if _MEM_LIST_RE.match(text):
@@ -700,7 +700,7 @@ def match_command(
         store = memory_store or AndyMemoryStore()
         entries = store.list_memories(limit=10)
         if not entries:
-            msg = "No saved memories yet, Sir." if lang == "en" else "Belum ada memori tersimpan, Bos."
+            msg = "No saved memories yet, Sir." if lang == "en" else "Belum ada memori tersimpan, Ka."
         else:
             lines = ["Memori tersimpan terbaru:"] if lang != "en" else ["Latest saved memories:"]
             for e in entries:
@@ -720,7 +720,7 @@ def match_command(
                 msg = (
                     f"No memories found matching '{term}', Sir."
                     if lang == "en"
-                    else f"Belum ditemukan memori tentang '{term}', Bos."
+                    else f"Belum ditemukan memori tentang '{term}', Ka."
                 )
             else:
                 lines = [f"Hasil pencarian memori untuk '{term}':"]
@@ -739,7 +739,7 @@ def match_command(
         if lang == "en":
             msg = f"Memory #{target_id} removed, Sir." if ok else f"Memory #{target_id} not found, Sir."
         else:
-            msg = f"Siap Bos, memori #{target_id} sudah dihapus." if ok else f"Memori #{target_id} tidak ditemukan, Bos."
+            msg = f"Siap Ka, memori #{target_id} sudah dihapus." if ok else f"Memori #{target_id} tidak ditemukan, Ka."
         return CommandResult(handled=True, command_name="memory_delete", response=msg, language=lang)
 
     if _PROFILE_SHOW_RE.match(text):
@@ -758,7 +758,7 @@ def match_command(
         return CommandResult(
             handled=True,
             command_name="profile_set",
-            response=f"Siap Bos, profil diperbarui: {updated}",
+            response=f"Siap Ka, profil diperbarui: {updated}",
             language=lang,
         )
 
