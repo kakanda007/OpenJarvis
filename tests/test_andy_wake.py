@@ -358,3 +358,23 @@ def test_whisper_hallucination_filter_blocks_phantom_keeps_real_speech():
         )
         == "Terima kasih."
     )
+
+    # Punctuation-only artifact is dropped
+    assert (
+        filter_mlx_whisper_result(
+            {
+                "text": "!",
+                "segments": [{"text": "!", "no_speech_prob": 0.05, "avg_logprob": -0.2}],
+            }
+        )
+        == ""
+    )
+
+    # Phonetic Whisper variants observed live ("Eh, Andy.", "HND Exit.")
+    w_eh = match_wake_phrase("Eh, Andy.")
+    assert w_eh.matched and w_eh.command == ""
+    w_eh_cmd = match_wake_phrase("Eh, Andy, cuaca di Manado")
+    assert w_eh_cmd.matched and w_eh_cmd.command == "cuaca di Manado"
+    assert is_exit_listener_phrase("HND Exit.") is True
+    assert is_exit_listener_phrase("HND Exit") is True
+    assert is_stop_listening_phrase("HND stop") is True

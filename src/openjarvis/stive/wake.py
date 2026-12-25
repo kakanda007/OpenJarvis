@@ -51,6 +51,9 @@ DEFAULT_WAKE_WORDS: tuple[str, ...] = (
     "halo nde",
     "hey nd",
     "oke nde",
+    "eh andy",
+    "eh andi",
+    "hnd",
 )
 
 _STOP_LISTENING_PHRASES = frozenset(
@@ -82,6 +85,8 @@ _STOP_LISTENING_PHRASES = frozenset(
         "nd stop",
         "stop endi",
         "endi stop",
+        "hnd stop",
+        "stop hnd",
         "istirahat dulu",
         "tidur dulu",
         "andy off",
@@ -105,6 +110,8 @@ _EXIT_LISTENER_PHRASES = frozenset(
         "keluar",
         "andy exit",
         "andi exit",
+        "hnd exit",
+        "hnd keluar",
         "andy keluar",
         "andi keluar",
         "keluar andy",
@@ -120,7 +127,7 @@ _EXIT_LISTENER_PHRASES = frozenset(
     }
 )
 
-_FILLER_PREFIX_RE = re.compile(r"^(?:eh|uh|um|ya|oh|hm+|hmm+)\s+", re.IGNORECASE)
+_FILLER_PREFIX_RE = re.compile(r"^(?:eh|uh|um|ya|oh|hm+|hmm+)(?:[,.:;!?。！？]+\s*|\s+)", re.IGNORECASE)
 _PUNCT_EDGE_RE = re.compile(r"^[\s,.:;!?。！？\-–—]+|[\s,.:;!?。！？\-–—]+$")
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _WAKE_SEP_PATTERN = r"[\s,.:;!?。！？\-–—]+"

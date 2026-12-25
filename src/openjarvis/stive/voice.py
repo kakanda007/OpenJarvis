@@ -1246,7 +1246,7 @@ def filter_mlx_whisper_result(
     else:
         text = str(result.get("text", "")).strip()
 
-    if not text:
+    if not text or not re.search(r"\w", text):
         return ""
     if is_whisper_hallucination_phrase(text):
         if max_no_speech >= 0.20 or min_logprob < -0.55 or (audio_rms is not None and audio_rms < 0.022):

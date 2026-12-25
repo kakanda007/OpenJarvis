@@ -2098,7 +2098,11 @@ def _cmd_listen(args: argparse.Namespace) -> int:
 
             wm = match_wake_phrase(res.text, wake_words)
             if not wm.matched:
-                if not args.quiet_badge and not is_whisper_hallucination_phrase(res.text):
+                if (
+                    not args.quiet_badge
+                    and any(ch.isalnum() for ch in res.text)
+                    and not is_whisper_hallucination_phrase(res.text)
+                ):
                     print(f'   [standby terdengar: "{res.text}"]')
                 continue
 
