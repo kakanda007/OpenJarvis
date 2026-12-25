@@ -1,0 +1,1186 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ANDY — 3D Avatar Console</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0d1424;
+      --panel-2: #121c33;
+      --border: rgba(148, 163, 184, 0.18);
+      --text: #e2e8f0;
+      --muted: #8ea0b8;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: radial-gradient(circle at 25% 20%, #0f1b33 0%, var(--bg) 60%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: grid;
+      grid-template-columns: minmax(340px, 1.15fr) minmax(320px, 0.85fr);
+      height: 100vh;
+      width: 100vw;
+    }
+    /* Left 3D Stage */
+    .stage-wrap {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      border-right: 1px solid var(--border);
+      background: radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.12) 0%, rgba(10, 16, 30, 0.96) 62%, #050810 100%);
+    }
+    #stage3d {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #fallbackCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+    .stage-hud-top {
+      position: relative;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      pointer-events: none;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      pointer-events: auto;
+    }
+    .brand-mark {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+      transition: background 0.25s, box-shadow 0.25s;
+    }
+    .brand-title {
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      font-size: 13px;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      background: rgba(13, 20, 36, 0.72);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      pointer-events: auto;
+    }
+    .stage-hud-bottom {
+      position: relative;
+      z-index: 5;
+      margin-top: auto;
+      padding: 12px 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: none;
+    }
+    .subtitle-box {
+      align-self: center;
+      max-width: 90%;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: rgba(7, 11, 20, 0.72);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      font-size: 13px;
+      line-height: 1.45;
+      text-align: center;
+      color: var(--text);
+      min-height: 36px;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.2s, transform 0.2s;
+    }
+    .subtitle-box.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .subtitle-box .hl {
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .wave-bar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      pointer-events: auto;
+    }
+    #waveCanvas {
+      flex: 1;
+      height: 34px;
+      max-width: 360px;
+    }
+    .stage-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .hud-btn {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(13, 20, 36, 0.78);
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: all 0.15s;
+    }
+    .hud-btn:hover { color: var(--text); border-color: rgba(56, 189, 248, 0.45); }
+    .hud-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+    #loadBanner {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: rgba(7, 11, 20, 0.78);
+      font-size: 13px;
+      color: var(--muted);
+      transition: opacity 0.3s;
+    }
+    #loadBanner.hidden { opacity: 0; pointer-events: none; }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border: 2px solid rgba(56, 189, 248, 0.25);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Right Chat & Controls Pane */
+    .side {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--panel);
+    }
+    .side-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(18, 28, 51, 0.55);
+    }
+    .ctrl-select {
+      padding: 5px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .ctrl-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      max-width: 90%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #0284c7, #0369a1);
+      color: #f8fafc;
+      border-bottom-right-radius: 4px;
+    }
+    .msg.andy {
+      align-self: flex-start;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+    .msg-meta {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .msg-sources {
+      margin-top: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .msg-sources a {
+      font-size: 11px;
+      color: var(--accent);
+      text-decoration: none;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+    .quick-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 14px 0;
+    }
+    .quick-btn {
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .quick-btn:hover { color: var(--text); border-color: var(--accent); }
+    .composer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 14px 14px;
+      border-top: 1px solid var(--border);
+      margin-top: 8px;
+    }
+    .composer input {
+      flex: 1;
+      min-width: 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 13.5px;
+      outline: none;
+    }
+    .composer input:focus { border-color: var(--accent); }
+    .icon-btn, .send-btn {
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .icon-btn {
+      background: var(--panel-2);
+      color: var(--text);
+    }
+    .icon-btn.recording {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: var(--danger);
+      color: #fca5a5;
+      box-shadow: 0 0 14px rgba(239, 68, 68, 0.35);
+    }
+    .send-btn {
+      background: var(--accent);
+      color: #04101b;
+      border-color: var(--accent);
+    }
+    .send-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .hint {
+      padding: 0 14px 10px;
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    @media (max-width: 820px) {
+      .app {
+        grid-template-columns: 1fr;
+        grid-template-rows: 48vh 52vh;
+      }
+      .stage-wrap { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <section class="stage-wrap">
+      <canvas id="stage3d"></canvas>
+      <canvas id="fallbackCanvas"></canvas>
+
+      <div id="loadBanner">
+        <div class="spinner"></div>
+        <div id="loadText">Memuat avatar 3D ANDY…</div>
+      </div>
+
+      <div class="stage-hud-top">
+        <div class="brand">
+          <span id="brandDot" class="brand-mark"></span>
+          <span class="brand-title">ANDY · 3D AVATAR</span>
+        </div>
+        <div id="statusPill" class="status-pill">STANDBY</div>
+      </div>
+
+      <div class="stage-hud-bottom">
+        <div id="subtitleBox" class="subtitle-box"></div>
+        <div class="wave-bar-row">
+          <canvas id="waveCanvas" width="360" height="34"></canvas>
+          <div class="stage-actions">
+            <button id="muteBtn" class="hud-btn" type="button">Suara: ON</button>
+            <button id="resetCamBtn" class="hud-btn" type="button">Reset Kamera</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <div class="side-top">
+        <label class="ctrl-label">Mode
+          <select id="modeSel" class="ctrl-select">
+            <option value="auto">auto</option>
+            <option value="ollama">ollama</option>
+            <option value="classai">classai</option>
+          </select>
+        </label>
+        <label class="ctrl-label">Bahasa
+          <select id="langSel" class="ctrl-select">
+            <option value="id">ID</option>
+            <option value="auto">Multi</option>
+            <option value="en">EN</option>
+            <option value="ja">JA</option>
+            <option value="jv">JV</option>
+          </select>
+        </label>
+        <label class="ctrl-label">TTS
+          <select id="ttsSel" class="ctrl-select">
+            <option value="auto">edge/auto</option>
+            <option value="edge">edge</option>
+            <option value="classai">classai</option>
+            <option value="piper">piper</option>
+          </select>
+        </label>
+        <button id="clearBtn" class="hud-btn" type="button" style="margin-left:auto;">Hapus Chat</button>
+      </div>
+
+      <div id="messages" class="messages">
+        <div class="msg andy">
+          Halo Ka Stive, saya ANDY versi 3D Avatar. Geser layar 3D untuk memutar kamera, ketik pesan, atau klik tombol 🎙️ Mic untuk berbicara langsung.
+          <div class="msg-meta" id="bootMeta">Menghubungkan ke server lokal…</div>
+        </div>
+      </div>
+
+      <div class="quick-row">
+        <button type="button" class="quick-btn" data-q="cuaca di Jakarta hari ini">Cuaca Jakarta</button>
+        <button type="button" class="quick-btn" data-q="jam berapa sekarang">Jam sekarang</button>
+        <button type="button" class="quick-btn" data-q="cek status mac">Status MacBook</button>
+      </div>
+
+      <form id="chatForm" class="composer">
+        <button id="micBtn" type="button" class="icon-btn" title="Klik untuk mulai/berhenti bicara">🎙️</button>
+        <input id="chatInput" type="text" placeholder="Ketik pesan ke ANDY…" autocomplete="off" />
+        <button id="sendBtn" type="submit" class="send-btn">Kirim</button>
+      </form>
+
+      <div class="hint">
+        <span id="visemeReadout">viseme: sil</span>
+        <span id="engineReadout">local + classai</span>
+      </div>
+    </aside>
+  </div>
+
+  <audio id="replyAudio" preload="auto"></audio>
+
+  <script type="module">
+    const stageCanvas = document.getElementById('stage3d');
+    const fallbackCanvas = document.getElementById('fallbackCanvas');
+    const waveCanvas = document.getElementById('waveCanvas');
+    const waveCtx = waveCanvas.getContext('2d');
+    const loadBanner = document.getElementById('loadBanner');
+    const loadText = document.getElementById('loadText');
+    const statusPill = document.getElementById('statusPill');
+    const brandDot = document.getElementById('brandDot');
+    const subtitleBox = document.getElementById('subtitleBox');
+    const messagesEl = document.getElementById('messages');
+    const chatForm = document.getElementById('chatForm');
+    const chatInput = document.getElementById('chatInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const micBtn = document.getElementById('micBtn');
+    const muteBtn = document.getElementById('muteBtn');
+    const resetCamBtn = document.getElementById('resetCamBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const modeSel = document.getElementById('modeSel');
+    const langSel = document.getElementById('langSel');
+    const ttsSel = document.getElementById('ttsSel');
+    const visemeReadout = document.getElementById('visemeReadout');
+    const engineReadout = document.getElementById('engineReadout');
+    const bootMeta = document.getElementById('bootMeta');
+    const audioEl = document.getElementById('replyAudio');
+
+    const STATE_COLORS = {
+      standby: '#38bdf8',
+      listening: '#22c55e',
+      thinking: '#f59e0b',
+      speaking: '#38bdf8',
+    };
+    const STATE_LABELS = {
+      standby: 'STANDBY',
+      listening: 'MENDENGARKAN',
+      thinking: 'BERPIKIR',
+      speaking: 'BICARA',
+    };
+
+    let appState = 'standby';
+    let muted = false;
+    let activeVisemes = [];
+    let activeWordTimings = [];
+    let activeReplyText = '';
+    let activeViseme = 'sil';
+    let synthFallbackStart = 0;
+    let synthFallbackPlaying = false;
+
+    // Web Audio API analyser for real-time waveform & envelope
+    let audioCtx = null;
+    let analyser = null;
+    let freqData = null;
+
+    function ensureAudioAnalyser() {
+      if (audioCtx) return;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+        const src = audioCtx.createMediaElementSource(audioEl);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        src.connect(analyser);
+        analyser.connect(audioCtx.destination);
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+      } catch (_) {}
+    }
+
+    function getAudioEnergy() {
+      if (!analyser || !freqData || audioEl.paused) return 0;
+      analyser.getByteFrequencyData(freqData);
+      let sum = 0;
+      const n = Math.min(24, freqData.length);
+      for (let i = 0; i < n; i++) sum += freqData[i];
+      return Math.min(1, sum / (n * 140));
+    }
+
+    function setState(next) {
+      appState = next;
+      const c = STATE_COLORS[next] || STATE_COLORS.standby;
+      statusPill.textContent = STATE_LABELS[next] || next.toUpperCase();
+      statusPill.style.borderColor = next === 'standby' ? 'var(--border)' : c;
+      statusPill.style.color = next === 'standby' ? 'var(--text)' : c;
+      brandDot.style.background = c;
+      brandDot.style.boxShadow = `0 0 12px ${c}`;
+      if (rimLightRef) rimLightRef.color.set(c);
+      if (ringMatRef) ringMatRef.color.set(c);
+    }
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function appendMessage(role, text, meta = '', sources = []) {
+      const div = document.createElement('div');
+      div.className = `msg ${role}`;
+      div.innerHTML = escapeHtml(text);
+      if (sources && sources.length) {
+        const sWrap = document.createElement('div');
+        sWrap.className = 'msg-sources';
+        for (const s of sources) {
+          const a = document.createElement('a');
+          a.href = s.url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = s.title || s.url;
+          sWrap.appendChild(a);
+        }
+        div.appendChild(sWrap);
+      }
+      if (meta) {
+        const m = document.createElement('div');
+        m.className = 'msg-meta';
+        m.textContent = meta;
+        div.appendChild(m);
+      }
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function updateSubtitle(currentWord) {
+      if (!activeReplyText) {
+        subtitleBox.classList.remove('visible');
+        return;
+      }
+      subtitleBox.classList.add('visible');
+      if (!currentWord) {
+        subtitleBox.textContent = activeReplyText.length > 140
+          ? activeReplyText.slice(0, 139) + '…'
+          : activeReplyText;
+        return;
+      }
+      const words = activeReplyText.split(/\s+/).slice(0, 22);
+      const target = currentWord.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      subtitleBox.innerHTML = words
+        .map((w) => {
+          const clean = w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+          if (target && clean === target) {
+            return `<span class="hl">${escapeHtml(w)}</span>`;
+          }
+          return escapeHtml(w);
+        })
+        .join(' ');
+    }
+
+    // Three.js state
+    let rimLightRef = null;
+    let ringMatRef = null;
+    let useFallback = false;
+    let headBone = null;
+    let neckBone = null;
+    let spineBone = null;
+    const morphMeshes = []; // [{ mesh, dict }]
+    let currentWeights = {};
+    let cameraRef = null;
+    let controlsRef = null;
+    let defaultCamPos = null;
+    let defaultTarget = null;
+    let ringMeshRef = null;
+
+    // Eye blinking state
+    let blinkVal = 0;
+    let blinkPhase = 0;
+    let nextBlinkAt = performance.now() + 2200;
+
+    function setMorphTarget(name, value) {
+      for (const entry of morphMeshes) {
+        const idx = entry.dict[name];
+        if (idx !== undefined) {
+          entry.mesh.morphTargetInfluences[idx] = value;
+        }
+      }
+    }
+
+    function resetAllMorphTargets(lerpWeights) {
+      const keys = Object.keys(lerpWeights);
+      for (const k of keys) lerpWeights[k] = 0;
+    }
+
+    // Viseme -> Oculus + ARKit blendshape intensities (exact targets in avatarsdk.glb)
+    const ALL_VISEMES = [
+      'viseme_sil', 'viseme_PP', 'viseme_FF', 'viseme_TH', 'viseme_DD',
+      'viseme_kk', 'viseme_CH', 'viseme_SS', 'viseme_nn', 'viseme_RR',
+      'viseme_aa', 'viseme_E', 'viseme_I', 'viseme_O', 'viseme_U',
+    ];
+
+    function sampleLipSync(now) {
+      let tMs = -1;
+      if (!audioEl.paused && audioEl.currentTime >= 0) {
+        tMs = audioEl.currentTime * 1000;
+      } else if (synthFallbackPlaying) {
+        tMs = now - synthFallbackStart;
+        const last = activeVisemes[activeVisemes.length - 1];
+        if (!last || tMs > last.t_ms + last.dur_ms + 200) {
+          synthFallbackPlaying = false;
+          if (appState === 'speaking') setState('standby');
+          subtitleBox.classList.remove('visible');
+        }
+      }
+      if (tMs < 0 || !activeVisemes.length) {
+        return { viseme: 'sil', word: '' };
+      }
+      for (let i = 0; i < activeVisemes.length; i++) {
+        const c = activeVisemes[i];
+        if (tMs >= c.t_ms && tMs < c.t_ms + c.dur_ms) {
+          return { viseme: c.viseme || 'sil', word: c.word || '' };
+        }
+      }
+      return { viseme: 'sil', word: '' };
+    }
+
+    function drawWave(tSec, energy) {
+      const w = waveCanvas.width;
+      const h = waveCanvas.height;
+      waveCtx.clearRect(0, 0, w, h);
+      const color = STATE_COLORS[appState] || '#38bdf8';
+      const bars = 36;
+      const gap = w / bars;
+      for (let i = 0; i < bars; i++) {
+        const wave = Math.abs(Math.sin(tSec * 5.2 + i * 0.42) * Math.cos(tSec * 2.1 - i * 0.28));
+        const base = appState === 'standby' ? 3 : appState === 'thinking' ? 4 + wave * 9 : 4 + wave * (10 + energy * 20);
+        const bh = Math.min(h - 4, base);
+        waveCtx.fillStyle = color;
+        waveCtx.globalAlpha = appState === 'standby' ? 0.35 : 0.85;
+        waveCtx.fillRect(i * gap + 2, (h - bh) / 2, Math.max(2, gap - 4), bh);
+      }
+      waveCtx.globalAlpha = 1;
+    }
+
+    // Minimal fallback 2D/3D canvas if WebGL or CDN unavailable
+    function startFallbackRenderer() {
+      useFallback = true;
+      stageCanvas.style.display = 'none';
+      fallbackCanvas.style.display = 'block';
+      loadBanner.classList.add('hidden');
+      const fctx = fallbackCanvas.getContext('2d');
+      function resize() {
+        fallbackCanvas.width = fallbackCanvas.clientWidth || 600;
+        fallbackCanvas.height = fallbackCanvas.clientHeight || 500;
+      }
+      window.addEventListener('resize', resize);
+      resize();
+      function loop(now) {
+        const t = now * 0.001;
+        const energy = getAudioEnergy();
+        const sync = sampleLipSync(now);
+        visemeReadout.textContent = `viseme: ${sync.viseme}`;
+        drawWave(t, energy);
+        const w = fallbackCanvas.width, h = fallbackCanvas.height;
+        fctx.clearRect(0, 0, w, h);
+        const cx = w / 2, cy = h / 2 - 12;
+        const col = STATE_COLORS[appState] || '#38bdf8';
+        fctx.strokeStyle = col;
+        fctx.lineWidth = 2;
+        fctx.beginPath();
+        fctx.arc(cx, cy, 110 + energy * 18, 0, Math.PI * 2);
+        fctx.stroke();
+        // Stylized face fallback
+        fctx.fillStyle = '#dcb08c';
+        fctx.beginPath();
+        fctx.ellipse(cx, cy, 62, 78, 0, 0, Math.PI * 2);
+        fctx.fill();
+        fctx.fillStyle = '#141923';
+        fctx.beginPath();
+        fctx.ellipse(cx, cy - 38, 64, 42, 0, Math.PI, Math.PI * 2);
+        fctx.fill();
+        const open = sync.viseme === 'aa' ? 18 : sync.viseme === 'O' ? 14 : sync.viseme === 'sil' ? 2 : 9;
+        fctx.fillStyle = '#3b1416';
+        fctx.beginPath();
+        fctx.ellipse(cx, cy + 32, 18, open, 0, 0, Math.PI * 2);
+        fctx.fill();
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    }
+
+    async function initThree() {
+      try {
+        const THREE = await import('three');
+        const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+        const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+
+        const renderer = new THREE.WebGLRenderer({ canvas: stageCanvas, antialias: true, alpha: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.12;
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(28, 1, 0.05, 50);
+        cameraRef = camera;
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.07;
+        controls.enablePan = false;
+        controls.minDistance = 0.45;
+        controls.maxDistance = 3.2;
+        controls.minPolarAngle = Math.PI * 0.28;
+        controls.maxPolarAngle = Math.PI * 0.62;
+        controlsRef = controls;
+
+        // 3-point studio lighting + Jarvis state rim light
+        const hemi = new THREE.HemisphereLight(0xdceeff, 0x1e293b, 0.9);
+        scene.add(hemi);
+
+        const keyLight = new THREE.DirectionalLight(0xfff4e6, 2.0);
+        keyLight.position.set(1.6, 2.4, 2.2);
+        scene.add(keyLight);
+
+        const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.85);
+        fillLight.position.set(-1.8, 1.5, 1.4);
+        scene.add(fillLight);
+
+        const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.4);
+        rimLight.position.set(-1.2, 2.1, -2.0);
+        scene.add(rimLight);
+        rimLightRef = rimLight;
+
+        // Subtle holographic orbital floor ring
+        const ringGeo = new THREE.RingGeometry(0.46, 0.475, 64);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.45,
+        });
+        ringMatRef = ringMat;
+        const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+        ringMesh.rotation.x = -Math.PI / 2;
+        ringMesh.position.y = 0.01;
+        scene.add(ringMesh);
+        ringMeshRef = ringMesh;
+
+        function resize() {
+          const w = stageCanvas.clientWidth || 640;
+          const h = stageCanvas.clientHeight || 520;
+          renderer.setSize(w, h, false);
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        const loader = new GLTFLoader();
+        loadText.textContent = 'Memuat model 3D andy.glb…';
+        const gltf = await loader.loadAsync('/avatar/model.glb');
+        const root = gltf.scene;
+        scene.add(root);
+
+        root.traverse((obj) => {
+          if (obj.isBone || obj.type === 'Object3D') {
+            if (obj.name === 'Head') headBone = obj;
+            else if (obj.name === 'Neck') neckBone = obj;
+            else if (obj.name === 'Spine1' || obj.name === 'Spine') {
+              if (!spineBone) spineBone = obj;
+            }
+          }
+          if (obj.isMesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
+            morphMeshes.push({ mesh: obj, dict: obj.morphTargetDictionary });
+            obj.frustumCulled = false;
+          }
+        });
+
+        // Auto-frame camera directly on Head / upper chest
+        root.updateMatrixWorld(true);
+        let focusY = 1.56;
+        if (headBone) {
+          const hp = new THREE.Vector3();
+          headBone.getWorldPosition(hp);
+          focusY = hp.y - 0.03;
+          ringMesh.position.y = Math.max(0.01, hp.y - 0.52);
+        } else {
+          const box = new THREE.Box3().setFromObject(root);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          focusY = box.min.y + size.y * 0.85;
+          ringMesh.position.y = box.min.y + size.y * 0.55;
+        }
+
+        defaultTarget = new THREE.Vector3(0, focusY, 0);
+        defaultCamPos = new THREE.Vector3(0, focusY + 0.04, 0.92);
+        camera.position.copy(defaultCamPos);
+        controls.target.copy(defaultTarget);
+        controls.update();
+
+        loadBanner.classList.add('hidden');
+
+        // Animate at 60fps
+        const headBaseRot = headBone ? headBone.rotation.clone() : null;
+        const neckBaseRot = neckBone ? neckBone.rotation.clone() : null;
+        const spineBaseRot = spineBone ? spineBone.rotation.clone() : null;
+        const smooth = {};
+        ALL_VISEMES.forEach((v) => { smooth[v] = 0; });
+        smooth.jawOpen = 0;
+        smooth.mouthSmileLeft = 0;
+        smooth.mouthSmileRight = 0;
+        smooth.browInnerUp = 0;
+        smooth.eyeBlinkLeft = 0;
+        smooth.eyeBlinkRight = 0;
+
+        let lastWord = '';
+        function animate(now) {
+          requestAnimationFrame(animate);
+          const tSec = now * 0.001;
+          const energy = getAudioEnergy();
+          const sync = sampleLipSync(now);
+
+          if (sync.viseme !== activeViseme) {
+            activeViseme = sync.viseme;
+            visemeReadout.textContent = `viseme: ${activeViseme}`;
+          }
+          if (sync.word !== lastWord) {
+            lastWord = sync.word;
+            if (appState === 'speaking') updateSubtitle(sync.word);
+          }
+
+          drawWave(tSec, energy);
+
+          // Natural random eye blinking
+          if (blinkPhase === 0 && now >= nextBlinkAt) blinkPhase = 1;
+          if (blinkPhase === 1) {
+            blinkVal += 0.25;
+            if (blinkVal >= 1) { blinkVal = 1; blinkPhase = 2; }
+          } else if (blinkPhase === 2) {
+            blinkVal -= 0.16;
+            if (blinkVal <= 0) {
+              blinkVal = 0;
+              blinkPhase = 0;
+              nextBlinkAt = now + 2200 + Math.random() * 2800;
+            }
+          }
+
+          // Target morph intensities
+          const targetKey = `viseme_${sync.viseme}`;
+          const speakBoost = appState === 'speaking' ? (0.78 + energy * 0.35) : 0;
+          for (const v of ALL_VISEMES) {
+            const tgt = (v === targetKey && v !== 'viseme_sil') ? Math.min(1.0, speakBoost) : 0;
+            smooth[v] += (tgt - smooth[v]) * 0.36;
+            setMorphTarget(v, smooth[v]);
+          }
+
+          // Subtle jawOpen reinforcement synced with vowel visemes & audio energy
+          const vowelJaw = sync.viseme === 'aa' ? 0.34
+            : sync.viseme === 'O' ? 0.26
+            : sync.viseme === 'E' ? 0.16
+            : sync.viseme === 'U' ? 0.12
+            : sync.viseme === 'I' ? 0.10 : 0.0;
+          const jawTgt = appState === 'speaking' ? Math.min(0.45, vowelJaw + energy * 0.18) : 0;
+          smooth.jawOpen += (jawTgt - smooth.jawOpen) * 0.30;
+          setMorphTarget('jawOpen', smooth.jawOpen);
+
+          // Expressions: gentle warm smile in standby/listening, brow raise when thinking/listening
+          const smileTgt = appState === 'standby' ? 0.16 : appState === 'listening' ? 0.22 : 0.08;
+          const browTgt = appState === 'listening' ? 0.32 : appState === 'thinking' ? 0.20 : appState === 'speaking' ? energy * 0.25 : 0.04;
+          smooth.mouthSmileLeft += (smileTgt - smooth.mouthSmileLeft) * 0.08;
+          smooth.mouthSmileRight += (smileTgt - smooth.mouthSmileRight) * 0.08;
+          smooth.browInnerUp += (browTgt - smooth.browInnerUp) * 0.10;
+          smooth.eyeBlinkLeft = blinkVal;
+          smooth.eyeBlinkRight = blinkVal;
+
+          setMorphTarget('mouthSmileLeft', smooth.mouthSmileLeft);
+          setMorphTarget('mouthSmileRight', smooth.mouthSmileRight);
+          setMorphTarget('browInnerUp', smooth.browInnerUp);
+          setMorphTarget('eyeBlinkLeft', smooth.eyeBlinkLeft);
+          setMorphTarget('eyeBlinkRight', smooth.eyeBlinkRight);
+
+          // Subtle natural head, neck & breathing motion
+          if (headBone && headBaseRot) {
+            const nod = appState === 'speaking' ? Math.sin(tSec * 4.5) * 0.03 * (0.4 + energy) : 0;
+            const tilt = appState === 'listening' ? 0.05 : Math.sin(tSec * 0.9) * 0.02;
+            const turn = appState === 'thinking' ? Math.sin(tSec * 1.3) * 0.08 : Math.sin(tSec * 0.65) * 0.03;
+            headBone.rotation.x = headBaseRot.x + nod + Math.sin(tSec * 1.1) * 0.015;
+            headBone.rotation.y = headBaseRot.y + turn;
+            headBone.rotation.z = headBaseRot.z + tilt;
+          }
+          if (neckBone && neckBaseRot) {
+            neckBone.rotation.y = neckBaseRot.y + Math.sin(tSec * 0.5) * 0.02;
+          }
+          if (spineBone && spineBaseRot) {
+            spineBone.rotation.x = spineBaseRot.x + Math.sin(tSec * 1.7) * 0.012;
+          }
+
+          // Ring animation
+          ringMesh.scale.setScalar(1 + (appState === 'speaking' ? energy * 0.08 : Math.sin(tSec * 1.8) * 0.015));
+          ringMat.opacity = appState === 'standby' ? 0.32 : 0.65;
+
+          controls.update();
+          renderer.render(scene, camera);
+        }
+        requestAnimationFrame(animate);
+      } catch (err) {
+        console.warn('3D WebGL fallback active:', err);
+        startFallbackRenderer();
+      }
+    }
+
+    // Play audio + sync visemes
+    async function playSpeechResponse(data) {
+      activeReplyText = data.reply || '';
+      activeVisemes = Array.isArray(data.visemes) ? data.visemes : [];
+      activeWordTimings = Array.isArray(data.word_timings) ? data.word_timings : [];
+      activeViseme = 'sil';
+
+      if (muted || !data.audio_url) {
+        if (activeVisemes.length && !muted) {
+          synthFallbackStart = performance.now();
+          synthFallbackPlaying = true;
+          setState('speaking');
+          updateSubtitle('');
+        } else {
+          setState('standby');
+          subtitleBox.classList.remove('visible');
+        }
+        return;
+      }
+
+      try {
+        ensureAudioAnalyser();
+        if (audioCtx && audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+        audioEl.src = data.audio_url;
+        setState('speaking');
+        updateSubtitle('');
+        await audioEl.play();
+      } catch (err) {
+        console.warn('Audio autoplay blocked:', err);
+        setState('standby');
+      }
+    }
+
+    audioEl.addEventListener('ended', () => {
+      if (appState === 'speaking') setState('standby');
+      activeViseme = 'sil';
+      visemeReadout.textContent = 'viseme: sil';
+      setTimeout(() => {
+        if (appState !== 'speaking') subtitleBox.classList.remove('visible');
+      }, 1500);
+    });
+
+    async function sendChat(text) {
+      const clean = (text || '').trim();
+      if (!clean) return;
+      appendMessage('user', clean);
+      sendBtn.disabled = true;
+      setState('thinking');
+      try {
+        const resp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: clean, speak: !muted }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) {
+          appendMessage('andy', `Maaf Ka, terjadi kendala: ${data.error || resp.statusText}`);
+          setState('standby');
+          return;
+        }
+        const metaParts = [data.badge];
+        if (data.tts_backend && data.tts_backend !== 'none') {
+          metaParts.push(`${data.tts_backend}${data.tts_ms ? ' ' + Math.round(data.tts_ms) + 'ms' : ''}`);
+        }
+        if (data.tts_warning) metaParts.push(`TTS warn: ${data.tts_warning}`);
+        appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || []);
+        await playSpeechResponse(data);
+      } catch (err) {
+        appendMessage('andy', `Gagal menghubungi server lokal: ${err}`);
+        setState('standby');
+      } finally {
+        sendBtn.disabled = false;
+      }
+    }
+
+    // Browser Push-to-Talk microphone -> POST /api/voice (mlx-whisper)
+    let mediaRecorder = null;
+    let recChunks = [];
+    let isRecording = false;
+
+    async function toggleMic() {
+      if (isRecording && mediaRecorder) {
+        mediaRecorder.stop();
+        isRecording = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️';
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        appendMessage('andy', 'Browser ini tidak mendukung akses mikrofon.');
+        return;
+      }
+      try {
+        // Stop any current playback before listening
+        if (!audioEl.paused) audioEl.pause();
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recChunks = [];
+        const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '');
+        mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recChunks.push(e.data); };
+        mediaRecorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+          if (blob.size < 400) {
+            setState('standby');
+            return;
+          }
+          setState('thinking');
+          const fd = new FormData();
+          fd.append('audio', blob, 'voice.webm');
+          fd.append('speak', muted ? 'false' : 'true');
+          try {
+            const resp = await fetch('/api/voice', { method: 'POST', body: fd });
+            const data = await resp.json();
+            if (!resp.ok || data.error) {
+              appendMessage('andy', `Gagal transkripsi: ${data.error || resp.statusText}`);
+              setState('standby');
+              return;
+            }
+            if (data.empty || !data.transcript) {
+              setState('standby');
+              return;
+            }
+            appendMessage('user', data.transcript, `STT · ${Math.round(data.transcript_ms || 0)} ms`);
+            const metaParts = [data.badge];
+            if (data.tts_backend && data.tts_backend !== 'none') metaParts.push(data.tts_backend);
+            appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || []);
+            await playSpeechResponse(data);
+          } catch (err) {
+            appendMessage('andy', `Gagal kirim suara: ${err}`);
+            setState('standby');
+          }
+        };
+        mediaRecorder.start();
+        isRecording = true;
+        micBtn.classList.add('recording');
+        micBtn.textContent = '⏹️';
+        setState('listening');
+      } catch (err) {
+        appendMessage('andy', `Akses mikrofon ditolak: ${err.message || err}`);
+        setState('standby');
+      }
+    }
+
+    async function updateSettings(patch) {
+      try {
+        const resp = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const st = await resp.json();
+        applyStatus(st);
+      } catch (_) {}
+    }
+
+    function applyStatus(st) {
+      if (!st) return;
+      modeSel.value = st.mode || 'auto';
+      langSel.value = st.lang || 'id';
+      ttsSel.value = st.tts_backend || 'auto';
+      engineReadout.textContent = `${st.local_model || 'ollama'} + ${st.cloud_model || 'classai'} · ${st.stt_backend || 'stt'}`;
+      if (bootMeta) {
+        const av = st.avatar_exists ? `${st.avatar_name} (${st.avatar_size_mb} MB)` : 'avatar belum terunduh';
+        bootMeta.textContent = `Ollama: ${st.ollama_online ? 'ONLINE' : 'OFFLINE'} · Avatar: ${av}`;
+      }
+    }
+
+    // Event bindings
+    chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = chatInput.value.trim();
+      if (!val) return;
+      chatInput.value = '';
+      sendChat(val);
+    });
+    micBtn.addEventListener('click', toggleMic);
+    muteBtn.addEventListener('click', () => {
+      muted = !muted;
+      muteBtn.textContent = muted ? 'Suara: OFF' : 'Suara: ON';
+      muteBtn.classList.toggle('active', muted);
+      if (muted && !audioEl.paused) {
+        audioEl.pause();
+        setState('standby');
+      }
+    });
+    resetCamBtn.addEventListener('click', () => {
+      if (cameraRef && controlsRef && defaultCamPos && defaultTarget) {
+        cameraRef.position.copy(defaultCamPos);
+        controlsRef.target.copy(defaultTarget);
+        controlsRef.update();
+      }
+    });
+    clearBtn.addEventListener('click', async () => {
+      messagesEl.innerHTML = '';
+      appendMessage('andy', 'Riwayat percakapan sudah dibersihkan, Ka.');
+      await updateSettings({ clear_history: true });
+    });
+    modeSel.addEventListener('change', () => updateSettings({ mode: modeSel.value }));
+    langSel.addEventListener('change', () => updateSettings({ lang: langSel.value }));
+    ttsSel.addEventListener('change', () => updateSettings({ tts_backend: ttsSel.value }));
+    document.querySelectorAll('.quick-btn').forEach((btn) => {
+      btn.addEventListener('click', () => sendChat(btn.dataset.q || ''));
+    });
+
+    // WebSocket live status sync
+    function connectWs() {
+      try {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${location.host}/ws`);
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'state' && msg.state && !isRecording) {
+              setState(msg.state);
+            } else if (msg.type === 'status') {
+              applyStatus(msg);
+            }
+          } catch (_) {}
+        };
+        ws.onclose = () => setTimeout(connectWs, 3000);
+      } catch (_) {}
+    }
+
+    // Boot
+    fetch('/api/status').then((r) => r.json()).then(applyStatus).catch(() => {});
+    connectWs();
+    initThree();
+  </script>
+</body>
+</html>

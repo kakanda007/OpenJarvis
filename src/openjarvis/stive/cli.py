@@ -2431,6 +2431,81 @@ def _cmd_telegram(args: argparse.Namespace) -> int:
     return 1
 
 
+def _cmd_ui(args: argparse.Namespace) -> int:
+    from openjarvis.stive.avatar_ui import (
+        DEFAULT_UI_HOST,
+        DEFAULT_UI_PORT,
+        AndyAvatarServer,
+        default_avatar_path,
+        ensure_default_avatar,
+    )
+
+    action = (args.action or "start").strip().lower()
+    avatar_target = Path(args.avatar).expanduser() if getattr(args, "avatar", None) else default_avatar_path()
+    host = (getattr(args, "host", None) or DEFAULT_UI_HOST).strip()
+    raw_port = getattr(args, "port", None)
+    if raw_port is None:
+        raw_port = int(os.environ.get("ANDY_UI_PORT", str(DEFAULT_UI_PORT)))
+    port = int(raw_port)
+
+    if action == "status":
+        exists = avatar_target.is_file()
+        size_mb = (avatar_target.stat().st_size / (1024 * 1024)) if exists else 0.0
+        print("ANDY 3D Avatar Console (Opsi 1) — Status")
+        print("=" * 48)
+        print(f"URL lokal   : http://{host}:{port}")
+        print(f"Avatar GLB  : {avatar_target} ({'OK, ' + f'{size_mb:.1f} MB' if exists else 'BELUM TERUNDUH'})")
+        print(f"Bahasa      : {_resolve_active_lang(args.lang)}")
+        print(f"TTS backend : {args.tts_backend or os.environ.get('ANDY_TTS_BACKEND', 'auto')}")
+        if not exists:
+            print("\nUnduh avatar default: ./scripts/stive_hybrid.sh ui warmup")
+        return 0
+
+    if action == "warmup":
+        print(f"⬇️  Mengunduh avatar 3D default ke {avatar_target}...")
+        try:
+            saved = ensure_default_avatar(avatar_target, force=bool(getattr(args, "force", False)))
+        except Exception as exc:
+            print(f"Error mengunduh avatar GLB: {exc}", file=sys.stderr)
+            return 1
+        size_mb = saved.stat().st_size / (1024 * 1024)
+        print(f"✅ Avatar 3D siap: {saved} ({size_mb:.1f} MB)")
+        return 0
+
+    if action == "start":
+        if not avatar_target.is_file() and not getattr(args, "no_download", False):
+            print(f"⬇️  Avatar 3D belum ditemukan, mengunduh default ke {avatar_target}...")
+            try:
+                ensure_default_avatar(avatar_target)
+            except Exception as exc:
+                print(f"⚠️  Gagal mengunduh avatar GLB ({exc}). Tetap lanjut dengan mode fallback 2D.", file=sys.stderr)
+
+        url = f"http://{host}:{port}"
+        print("ANDY 3D Avatar Console (Opsi 1) — ONLINE")
+        print("=" * 48)
+        print(f"Buka di browser : {url}")
+        print(f"Avatar GLB      : {avatar_target} ({'OK' if avatar_target.is_file() else 'fallback'})")
+        print(f"Bahasa / TTS    : {_resolve_active_lang(args.lang)} / {args.tts_backend or os.environ.get('ANDY_TTS_BACKEND', 'auto')}")
+        print("Tekan Ctrl+C untuk menghentikan.")
+        server = AndyAvatarServer(
+            host=host,
+            port=port,
+            avatar_path=avatar_target,
+            repo_dir=_repo_dir(),
+            mode=args.engine,
+            lang=args.lang,
+            tts_backend=args.tts_backend,
+        )
+        try:
+            server.run(open_browser=not bool(getattr(args, "no_open", False)))
+        except KeyboardInterrupt:
+            print("\nANDY 3D Avatar Console dihentikan.")
+        return 0
+
+    print(f"Error: aksi ui tidak dikenal: {action!r}. Pilihan: start | warmup | status", file=sys.stderr)
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="andy",
@@ -2581,6 +2656,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_tg.add_argument("--voice-reply", default=None, choices=("auto", "always", "off"))
     p_tg.add_argument("text", nargs="*", help="Pesan untuk subcommand test-send")
     p_tg.set_defaults(func=_cmd_telegram)
+
+    p_ui = sub.add_parser("ui", help="ANDY 3D Avatar Visual Console lokal (Three.js + WordBoundary lip-sync)")
+    p_ui.add_argument("action", nargs="?", default="start", choices=("start", "warmup", "status"))
+    p_ui.add_argument("--host", default="127.0.0.1", help="Host server lokal (default: 127.0.0.1)")
+    p_ui.add_argument("--port", type=int, default=None, help="Port HTTP lokal (default: 8765)")
+    p_ui.add_argument("--avatar", default=None, help="Path custom file .glb (ARKit + Oculus visemes)")
+    p_ui.add_argument("--engine", default=None, help="auto | ollama | classai")
+    p_ui.add_argument("--lang", default=None, help="id (default) | auto/multi | en | ja | jv")
+    p_ui.add_argument("--tts-backend", default=None, help="auto | edge | classai | piper")
+    p_ui.add_argument("--no-open", action="store_true", help="Jangan otomatis buka browser")
+    p_ui.add_argument("--no-download", action="store_true", help="Jangan unduh avatar GLB default bila belum ada")
+    p_ui.add_argument("--force", action="store_true", help="Unduh ulang avatar GLB default saat warmup")
+    p_ui.set_defaults(func=_cmd_ui)
 
     return parser
 

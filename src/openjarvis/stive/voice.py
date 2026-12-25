@@ -714,6 +714,96 @@ class TrilingualTTS:
         asyncio.run(_save())
         return resolved_lang, voice
 
+    def synthesize_to_file_with_timings(
+        self,
+        text: str,
+        *,
+        language: str = "auto",
+        out_path: Path,
+        model_override: str | None = None,
+        voice_override: str | None = None,
+    ) -> tuple[str, str, str, list[dict[str, Any]]]:
+        """Synthesize speech and return ``(backend, lang, voice, word_timings)``.
+
+        Each item in ``word_timings`` is ``{"word": str, "offset_ms": float, "duration_ms": float}``.
+        """
+        resolved_lang = detect_language(text, preferred=language)
+        spoken = clean_text_for_tts(text)
+        if not spoken:
+            raise ValueError("Teks kosong untuk disintesis.")
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+
+        if self.backend == "classai":
+            _, voice, meta = self.synthesize_classai_to_file(
+                spoken,
+                language=resolved_lang,
+                out_path=out_path,
+                model=model_override,
+                voice=voice_override,
+            )
+            return "classai", resolved_lang, f"{meta['model']}/{voice}", []
+
+        if self.backend in ("edge", "auto"):
+            import edge_tts
+
+            voice = (voice_override or self.voice_for_language(resolved_lang)).strip()
+            timings: list[dict[str, Any]] = []
+
+            async def _stream_save() -> None:
+                communicate = edge_tts.Communicate(
+                    spoken,
+                    voice,
+                    rate=self.rate,
+                    boundary="WordBoundary",
+                    connect_timeout=5,
+                    receive_timeout=15,
+                    max_retries=2,
+                    retry_delay=0.3,
+                )
+                with open(out_path, "wb") as fh:
+                    async for chunk in communicate.stream():
+                        ctype = chunk.get("type")
+                        if ctype == "audio":
+                            data = chunk.get("data")
+                            if data:
+                                fh.write(data)
+                        elif ctype == "WordBoundary":
+                            word_txt = str(chunk.get("text") or "").strip()
+                            if word_txt:
+                                offset_ms = float(chunk.get("offset", 0.0) or 0.0) / 10_000.0
+                                duration_ms = float(chunk.get("duration", 0.0) or 0.0) / 10_000.0
+                                timings.append(
+                                    {
+                                        "word": word_txt,
+                                        "offset_ms": offset_ms,
+                                        "duration_ms": max(40.0, duration_ms),
+                                    }
+                                )
+
+            try:
+                asyncio.run(_stream_save())
+                if out_path.is_file() and out_path.stat().st_size > 0:
+                    return "edge-tts", resolved_lang, voice, timings
+                raise RuntimeError("edge-tts mengembalikan audio kosong.")
+            except Exception:
+                out_path.unlink(missing_ok=True)
+                if self.backend == "edge":
+                    raise
+
+        if self.backend in ("piper", "auto"):
+            wav_path = out_path if out_path.suffix.lower() == ".wav" else out_path.with_suffix(".wav")
+            _, piper_voice = self.synthesize_piper_to_wav(
+                spoken,
+                language=resolved_lang,
+                out_wav=wav_path,
+            )
+            if wav_path != out_path:
+                wav_path.replace(out_path)
+            return "piper", resolved_lang, piper_voice, []
+
+        raise RuntimeError(f"Backend TTS '{self.backend}' tidak mendukung output file dengan lip-sync.")
+
     def synthesize_classai_to_file(
         self,
         text: str,

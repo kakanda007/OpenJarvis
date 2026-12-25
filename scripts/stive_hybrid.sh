@@ -67,6 +67,8 @@ TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
 TELEGRAM_ALLOWED_USER_IDS="${TELEGRAM_ALLOWED_USER_IDS:-}"
 TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-}"
 TELEGRAM_VOICE_REPLY="${TELEGRAM_VOICE_REPLY:-auto}"
+ANDY_UI_PORT="${ANDY_UI_PORT:-8765}"
+ANDY_AVATAR_GLB="${ANDY_AVATAR_GLB:-}"
 CLASSAI_BASE_URL="${CLASSAI_BASE_URL:-https://router.classai.id/v1}"
 CLASSAI_API_KEY="${CLASSAI_API_KEY:-}"
 CLASSAI_MODEL="${CLASSAI_MODEL:-claude-sonnet-5.5}"
@@ -116,6 +118,9 @@ Penggunaan:
 
   ./scripts/stive_hybrid.sh telegram [status|start|test-send] [opsi]
       Telegram Bot Bridge untuk chat & voice note ANDY dari HP (wajib allowlist User ID).
+
+  ./scripts/stive_hybrid.sh ui [start|warmup|status] [--port 8765] [--avatar file.glb] [--no-open]
+      ANDY 3D Avatar Console (Opsi 1): Three.js WebGL + lip-sync WordBoundary + Mic browser.
 
   ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
       Tes TTS langsung (edge-tts + fallback offline macOS say).
@@ -228,6 +233,12 @@ ONCE_DAILY_FLAG=0
 NOTIFY_FLAG=0
 TELEGRAM_FLAG=0
 VOICE_REPLY_OVERRIDE=""
+UI_HOST_OVERRIDE=""
+UI_PORT_OVERRIDE=""
+UI_AVATAR_OVERRIDE=""
+NO_OPEN_FLAG=0
+NO_DOWNLOAD_FLAG=0
+FORCE_FLAG=0
 WEB_FLAG=0
 NO_WEB_FLAG=0
 NEWS_FLAG=0
@@ -346,6 +357,30 @@ while [[ $# -gt 0 ]]; do
       VOICE_REPLY_OVERRIDE="$2"
       shift 2
       ;;
+    --host)
+      UI_HOST_OVERRIDE="$2"
+      shift 2
+      ;;
+    --port)
+      UI_PORT_OVERRIDE="$2"
+      shift 2
+      ;;
+    --avatar)
+      UI_AVATAR_OVERRIDE="$2"
+      shift 2
+      ;;
+    --no-open)
+      NO_OPEN_FLAG=1
+      shift
+      ;;
+    --no-download)
+      NO_DOWNLOAD_FLAG=1
+      shift
+      ;;
+    --force)
+      FORCE_FLAG=1
+      shift
+      ;;
     --web)
       WEB_FLAG=1
       shift
@@ -453,6 +488,8 @@ export CLASSAI_TTS_STYLE
 export CLASSAI_TTS_SPEED
 export ANDY_PIPER_DIR
 export ANDY_PIPER_VOICE_ID
+export ANDY_UI_PORT
+export ANDY_AVATAR_GLB
 export ANDY_PIPER_VOICE_EN
 export ANDY_PIPER_VOICE_JA
 export ANDY_PIPER_VOICE_JV
@@ -721,6 +758,37 @@ PY
       TG_ARGS+=("--voice-reply" "${VOICE_REPLY_OVERRIDE}")
     fi
     exec ${PY_BIN} -m openjarvis.stive.cli telegram ${POSITIONAL[@]+"${POSITIONAL[@]}"} ${TG_ARGS[@]+"${TG_ARGS[@]}"}
+    ;;
+  ui)
+    UI_ARGS=()
+    if [[ -n "${UI_HOST_OVERRIDE}" ]]; then
+      UI_ARGS+=("--host" "${UI_HOST_OVERRIDE}")
+    fi
+    if [[ -n "${UI_PORT_OVERRIDE}" ]]; then
+      UI_ARGS+=("--port" "${UI_PORT_OVERRIDE}")
+    fi
+    if [[ -n "${UI_AVATAR_OVERRIDE}" ]]; then
+      UI_ARGS+=("--avatar" "${UI_AVATAR_OVERRIDE}")
+    fi
+    if [[ -n "${ENGINE_OVERRIDE}" ]]; then
+      UI_ARGS+=("--engine" "${ENGINE_OVERRIDE}")
+    fi
+    if [[ -n "${LANG_OVERRIDE}" ]]; then
+      UI_ARGS+=("--lang" "${LANG_OVERRIDE}")
+    fi
+    if [[ -n "${TTS_BACKEND_OVERRIDE}" ]]; then
+      UI_ARGS+=("--tts-backend" "${TTS_BACKEND_OVERRIDE}")
+    fi
+    if [[ "${NO_OPEN_FLAG}" -eq 1 ]]; then
+      UI_ARGS+=("--no-open")
+    fi
+    if [[ "${NO_DOWNLOAD_FLAG}" -eq 1 ]]; then
+      UI_ARGS+=("--no-download")
+    fi
+    if [[ "${FORCE_FLAG}" -eq 1 ]]; then
+      UI_ARGS+=("--force")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli ui ${POSITIONAL[@]+"${POSITIONAL[@]}"} ${UI_ARGS[@]+"${UI_ARGS[@]}"}
     ;;
   speak)
     SPEAK_ARGS=()
