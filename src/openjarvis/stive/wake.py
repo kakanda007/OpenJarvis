@@ -100,6 +100,15 @@ _STOP_LISTENING_PHRASES = frozenset(
 
 _EXIT_LISTENER_PHRASES = frozenset(
     {
+        "exit",
+        "quit",
+        "keluar",
+        "andy exit",
+        "andi exit",
+        "andy keluar",
+        "andi keluar",
+        "keluar andy",
+        "keluar andi",
         "matikan andy",
         "matikan andi",
         "exit andy",
@@ -208,7 +217,7 @@ def is_exit_listener_phrase(text: str) -> bool:
     if wm.matched and wm.command:
         cmd_norm = re.sub(r"[,.:;!?。！？]+", " ", wm.command.lower())
         cmd_norm = _MULTI_SPACE_RE.sub(" ", cmd_norm).strip()
-        if cmd_norm in ("exit", "quit", "keluar", "matikan"):
+        if cmd_norm in ("exit", "quit", "keluar", "matikan", "tutup"):
             return True
     return False
 

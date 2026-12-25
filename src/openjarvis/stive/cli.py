@@ -1841,7 +1841,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
     print(f"Stream TTS   : {'ON' if stream_tts else 'OFF'} | chime: {'ON' if chime_enabled else 'OFF'}")
     print("Wake word    : \"Hey Andy\" / \"Halo Andy\" / \"Andy, ...\"")
     print("Kontrol      : ketik '/stop' atau '/pause' (mic OFF), '/start' (mic ON), '/exit'")
-    print("Suara        : bilang \"andy stop\" / \"stop listening\" / \"stop mendengarkan\" / \"oke stop\" (pause), \"hey andy exit\" (keluar)")
+    print("Suara        : bilang \"andy stop\" / \"stop listening\" / \"oke stop\" (pause), \"exit\" / \"keluar\" / \"andy exit\" (keluar)")
     print("Terminal lain: ./scripts/stive_hybrid.sh listen pause | resume | stop | status")
     print("-" * 64)
     print(f"⏳ Menyiapkan model STT faster-whisper/{stt.model_size}...")
@@ -1895,7 +1895,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
     def _handle_control_input(text: str) -> None:
         nonlocal mode, model_override, lang_pref, stream_tts, history
         low = text.strip().lower()
-        if low in ("/exit", "/quit", "keluar"):
+        if low in ("/exit", "/quit", "exit", "quit", "keluar"):
             stop_event.set()
             pause_event.set()
             return
@@ -2055,6 +2055,9 @@ def _cmd_listen(args: argparse.Namespace) -> int:
                 if is_stop_listening_phrase(command_text):
                     _set_paused(True, speak_notice=True)
                     continue
+                wm2 = match_wake_phrase(command_text, wake_words)
+                if wm2.matched and wm2.command:
+                    command_text = wm2.command
 
             effective_lang = lang_pref if lang_pref in SUPPORTED_LANGUAGES else res.language
             _process_single_turn(

@@ -132,6 +132,14 @@ def test_world_clock_and_date_variants():
     assert ja is not None and ja.command_name == "world_time" and ja.language == "ja"
     assert "シドニー" in ja.response
 
+    jkt = match_command("sekarang di Jakarta jam berapa ya", execute=True)
+    assert jkt is not None and jkt.command_name == "world_time" and jkt.language == "id"
+    assert "Jakarta" in jkt.response
+
+    tok_wake = match_command("Hey Andy, kalau di Tokyo sekarang jam berapa ya?", execute=True)
+    assert tok_wake is not None and tok_wake.command_name == "world_time" and tok_wake.language == "id"
+    assert "Tokyo" in tok_wake.response
+
 
 def test_speak_returns_timing_result():
     tts = TrilingualTTS(backend="edge", voice_id="id-ID-ArdiNeural")

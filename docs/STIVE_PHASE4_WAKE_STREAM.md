@@ -10,7 +10,7 @@ Fase 4 menambahkan interaksi suara **hands-free** tanpa menekan `[Enter]` serta 
 2. **Kontrol Start / Stop / Pause / Resume / Off Listening:**
    - **Dari terminal lain:** `listen stop` / `listen off` (mematikan listener), `listen pause` (tutup mikrofon, lampu mic macOS mati), `listen resume` / `listen on` / `listen start` (aktifkan kembali), `listen status`.
    - **Di dalam jendela `listen`:** ketik `/stop`, `/off`, `/pause` (tutup mic), `/start`, `/on`, `/resume` (buka mic lagi), atau `/exit`.
-   - **Lewat suara:** ucapkan *"andy stop"*, *"stop listening"*, *"stop mendengarkan"*, *"oke stop"*, *"berhenti dengar"*, *"andy off"*, *"istirahat dulu"*, *"matikan mikrofon"*, atau *"hey andy, stop"* untuk pause; *"hey andy, exit"* / *"matikan andy"* untuk keluar penuh.
+   - **Lewat suara:** ucapkan *"andy stop"*, *"stop listening"*, *"stop mendengarkan"*, *"oke stop"*, *"berhenti dengar"*, *"andy off"*, *"istirahat dulu"*, *"matikan mikrofon"*, atau *"hey andy, stop"* untuk pause; *"exit"*, *"keluar"*, *"andy exit"*, *"hey andy, exit"*, atau *"matikan andy"* untuk keluar penuh.
 3. **Streaming TTS per Kalimat (`SentenceChunker` + `StreamingTTSPlayer`):**
    - Token LLM di-stream langsung ke layar dan dipotong per kalimat tanpa memotong angka desimal (`26.4°C`), kurs (`Rp18.420`), versi (`3.15.3`), atau singkatan (`Dr.`, `Jl.`, `No.`).
    - Dua *worker thread* paralel mensintesis kalimat berikutnya sambil memutar kalimat sebelumnya (`pertama bunyi` jauh lebih cepat).

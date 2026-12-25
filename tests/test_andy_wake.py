@@ -135,9 +135,12 @@ def test_stop_and_exit_listening_phrases():
     assert is_stop_listening_phrase("andy off")
     assert not is_stop_listening_phrase("jangan stop dulu ya")
 
+    assert is_exit_listener_phrase("exit")
+    assert is_exit_listener_phrase("keluar")
+    assert is_exit_listener_phrase("andy exit")
     assert is_exit_listener_phrase("Hey Andy exit")
     assert is_exit_listener_phrase("matikan andy")
-    assert not is_exit_listener_phrase("exit")
+    assert not is_exit_listener_phrase("cara keluar dari vim")
 
 
 def test_listen_state_store_ipc_and_stale_cleanup(tmp_path: Path):

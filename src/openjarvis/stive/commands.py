@@ -185,10 +185,10 @@ _CITY_TIMEZONES: dict[str, tuple[str, str]] = {
 }
 
 _WORLD_TIME_ID_RE = re.compile(
-    r"^(?:(?:halo|hey|hi)\s+andy[,!\s]+|andy[,!\s]+)?"
-    r"(?:(?:kalau|kalo)\s+di\s+([a-zA-Z ]{2,25}?)\s+(?:jam|pukul)\s+berapa"
-    r"|di\s+([a-zA-Z ]{2,25}?)\s+(?:sekarang\s+)?(?:jam|pukul)\s+berapa"
-    r"|(?:jam|pukul)\s+berapa\s+(?:sekarang\s+)?di\s+([a-zA-Z ]{2,25}?))"
+    r"^(?:(?:halo|hey|hei|hi)\s+andy[,!\s]+|andy[,!\s]+)?"
+    r"(?:(?:sekarang\s+)?(?:kalau|kalo)\s+di\s+([a-zA-Z ]{2,25}?)\s+(?:sekarang\s+)?(?:jam|pukul)\s+berapa"
+    r"|(?:sekarang\s+)?di\s+([a-zA-Z ]{2,25}?)\s+(?:sekarang\s+)?(?:jam|pukul)\s+berapa"
+    r"|(?:sekarang\s+)?(?:jam|pukul)\s+berapa\s+(?:sekarang\s+)?di\s+([a-zA-Z ]{2,25}?))"
     r"(?:\s+sekarang|\s+ya|\s+dong)?[\s?!.]*$",
     re.IGNORECASE,
 )
