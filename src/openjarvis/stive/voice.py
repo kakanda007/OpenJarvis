@@ -38,6 +38,62 @@ import httpx
 
 DEFAULT_LANGUAGE = "id"
 DEFAULT_STT_MODEL = "large-v3-turbo"
+SUPPORTED_STT_BACKENDS = ("auto", "mlx", "faster-whisper")
+_MLX_WHISPER_REPOS: dict[str, str] = {
+    "large-v3-turbo": "mlx-community/whisper-large-v3-turbo",
+    "turbo": "mlx-community/whisper-large-v3-turbo",
+    "large-v3": "mlx-community/whisper-large-v3-mlx",
+    "large": "mlx-community/whisper-large-v3-mlx",
+    "medium": "mlx-community/whisper-medium-mlx",
+    "small": "mlx-community/whisper-small-mlx",
+    "base": "mlx-community/whisper-base-mlx",
+    "tiny": "mlx-community/whisper-tiny-mlx",
+}
+
+
+def resolve_mlx_whisper_repo(model_size: str) -> str:
+    """Map a short Whisper model name onto its ``mlx-community`` Hugging Face repo."""
+    raw = (model_size or "").strip()
+    if "/" in raw:
+        return raw
+    return _MLX_WHISPER_REPOS.get(raw.lower(), "mlx-community/whisper-large-v3-turbo")
+
+
+def decode_audio_to_16k_float32(audio_path: Path) -> Any:
+    """Decode WAV/MP3/OGG/M4A into 16 kHz mono ``float32`` numpy array (no ffmpeg CLI needed)."""
+    import numpy as np
+
+    path = Path(audio_path)
+    try:
+        import av
+
+        chunks: list[Any] = []
+        with av.open(str(path), mode="r") as container:
+            in_stream = next((s for s in container.streams if s.type == "audio"), None)
+            if in_stream is None:
+                return np.zeros(0, dtype=np.float32)
+            resampler = av.audio.resampler.AudioResampler(format="flt", layout="mono", rate=16000)
+            for frame in container.decode(in_stream):
+                for resampled in resampler.resample(frame):
+                    arr = resampled.to_ndarray()
+                    chunks.append(arr.reshape(-1).astype(np.float32))
+            for flushed in resampler.resample(None):
+                arr = flushed.to_ndarray()
+                chunks.append(arr.reshape(-1).astype(np.float32))
+        if not chunks:
+            return np.zeros(0, dtype=np.float32)
+        return np.concatenate(chunks, axis=0).astype(np.float32)
+    except Exception:
+        import soundfile as sf
+
+        data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+        mono = data.mean(axis=1).astype(np.float32)
+        if sr != 16000 and len(mono) > 0:
+            ratio = 16000.0 / float(sr)
+            new_len = max(1, int(round(len(mono) * ratio)))
+            idx = np.linspace(0, len(mono) - 1, new_len)
+            mono = np.interp(idx, np.arange(len(mono)), mono).astype(np.float32)
+        return mono
 DEFAULT_STT_HOTWORDS = (
     "Hey Andy, Halo Andy, Stop Andy, Andy, cuaca, Jakarta, buka, kurs, berita, "
     "stop listening, stop mendengarkan, Apple Music, Python"
@@ -354,6 +410,7 @@ def voice_dependency_status() -> dict[str, bool]:
         or importlib.util.find_spec("piper") is not None
     )
     return {
+        "mlx_whisper": importlib.util.find_spec("mlx_whisper") is not None,
         "faster_whisper": importlib.util.find_spec("faster_whisper") is not None,
         "edge_tts": importlib.util.find_spec("edge_tts") is not None,
         "piper": has_piper,
@@ -1120,17 +1177,21 @@ class TranscriptionResult:
 
 
 class TrilingualSTT:
-    """Lazy-loaded local ``faster-whisper`` speech-to-text engine."""
+    """Lazy-loaded local STT engine (Apple Silicon ``mlx-whisper`` or ``faster-whisper``)."""
 
     def __init__(
         self,
         *,
+        backend: str | None = None,
         model_size: str | None = None,
         compute_type: str | None = None,
         device: str = "cpu",
         hotwords: str | None = None,
     ) -> None:
+        raw_backend = (backend or os.environ.get("ANDY_STT_BACKEND") or "auto").strip().lower()
+        self.backend = raw_backend if raw_backend in (*SUPPORTED_STT_BACKENDS, "mlx-whisper") else "auto"
         self.model_size = (model_size or os.environ.get("ANDY_STT_MODEL") or DEFAULT_STT_MODEL).strip()
+        self.mlx_repo = resolve_mlx_whisper_repo(self.model_size)
         self.compute_type = (
             compute_type or os.environ.get("ANDY_STT_COMPUTE_TYPE") or "int8"
         ).strip()
@@ -1141,6 +1202,18 @@ class TrilingualSTT:
             else os.environ.get("ANDY_STT_HOTWORDS", DEFAULT_STT_HOTWORDS)
         ).strip()
         self._model: Any = None
+        self._mlx_module: Any = None
+        self.active_backend = self._resolve_active_backend()
+
+    def _resolve_active_backend(self) -> str:
+        if self.backend in ("mlx", "mlx-whisper"):
+            return "mlx-whisper"
+        if self.backend == "faster-whisper":
+            return "faster-whisper"
+        is_apple_silicon = platform.system() == "Darwin" and platform.machine() == "arm64"
+        if is_apple_silicon and importlib.util.find_spec("mlx_whisper") is not None:
+            return "mlx-whisper"
+        return "faster-whisper"
 
     def _ensure_model(self) -> Any:
         if self._model is None:
@@ -1153,10 +1226,28 @@ class TrilingualSTT:
             )
         return self._model
 
+    def _ensure_mlx(self) -> Any:
+        if self._mlx_module is None:
+            import mlx_whisper
+
+            self._mlx_module = mlx_whisper
+        return self._mlx_module
+
     def warmup(self) -> float:
-        """Download/load the Whisper model ahead of time; returns elapsed seconds."""
+        """Download/load the STT model and warm shaders; returns elapsed seconds."""
         t0 = time.perf_counter()
-        self._ensure_model()
+        if self.active_backend == "mlx-whisper":
+            import numpy as np
+
+            mlx_whisper = self._ensure_mlx()
+            mlx_whisper.transcribe(
+                np.zeros(3200, dtype=np.float32),
+                path_or_hf_repo=self.mlx_repo,
+                language="id",
+                condition_on_previous_text=False,
+            )
+        else:
+            self._ensure_model()
         return time.perf_counter() - t0
 
     def transcribe_file(
@@ -1167,9 +1258,43 @@ class TrilingualSTT:
         beam_size: int = 5,
         hotwords: str | None = None,
     ) -> TranscriptionResult:
-        model = self._ensure_model()
         whisper_lang = to_whisper_lang(language)
         active_hotwords = (hotwords if hotwords is not None else self.hotwords).strip() or None
+
+        if self.active_backend == "mlx-whisper":
+            import numpy as np
+
+            audio = decode_audio_to_16k_float32(audio_path)
+            if audio.size == 0 or float(np.max(np.abs(audio))) < 0.004:
+                return TranscriptionResult(
+                    text="",
+                    language=normalize_whisper_lang(whisper_lang or DEFAULT_LANGUAGE),
+                    probability=0.0,
+                )
+            mlx_whisper = self._ensure_mlx()
+            mlx_kwargs: dict[str, Any] = {
+                "path_or_hf_repo": self.mlx_repo,
+                "language": whisper_lang,
+                "condition_on_previous_text": False,
+                "no_speech_threshold": 0.6,
+                "compression_ratio_threshold": 2.4,
+            }
+            if active_hotwords:
+                mlx_kwargs["initial_prompt"] = active_hotwords
+            result = mlx_whisper.transcribe(audio, **mlx_kwargs)
+            text = str(result.get("text", "")).strip()
+            detected = normalize_whisper_lang(whisper_lang or str(result.get("language") or DEFAULT_LANGUAGE))
+            if whisper_lang:
+                prob = 1.0
+            else:
+                segs = result.get("segments") or []
+                if segs and isinstance(segs[0], dict):
+                    prob = max(0.0, min(1.0, 1.0 - float(segs[0].get("no_speech_prob", 0.0) or 0.0)))
+                else:
+                    prob = 1.0 if text else 0.0
+            return TranscriptionResult(text=text, language=detected, probability=prob)
+
+        model = self._ensure_model()
         kwargs: dict[str, Any] = {
             "language": whisper_lang,
             "vad_filter": True,
@@ -1275,6 +1400,7 @@ __all__ = [
     "LANGUAGE_CHOICES",
     "LANGUAGE_LABELS",
     "SUPPORTED_LANGUAGES",
+    "SUPPORTED_STT_BACKENDS",
     "SUPPORTED_TTS_BACKENDS",
     "SentenceChunker",
     "SpeakResult",
@@ -1284,6 +1410,7 @@ __all__ = [
     "TrilingualSTT",
     "TrilingualTTS",
     "clean_text_for_tts",
+    "decode_audio_to_16k_float32",
     "default_piper_dir",
     "detect_language",
     "download_piper_voice",
@@ -1294,6 +1421,7 @@ __all__ = [
     "piper_hf_paths",
     "play_system_chime",
     "record_until_silence",
+    "resolve_mlx_whisper_repo",
     "to_whisper_lang",
     "voice_dependency_status",
 ]

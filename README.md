@@ -15,7 +15,7 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 - **Tier 2 — LLM Cloud (ClassAI Router `https://router.classai.id/v1`):** tugas berat/reasoning lewat endpoint OpenAI-compatible dengan parameter `CLASSAI_API_KEY` dan `CLASSAI_MODEL` (default: `claude-sonnet-5.5`).
 
 ### 2. Suara Pria 4 Bahasa (`id` default, `en`, `ja`, `jv` / Basa Jawa)
-- **Default terkunci ke Bahasa Indonesia (`id`)** agar STT `faster-whisper/large-v3-turbo` (`int8` + `hotwords`) tidak salah menangkap ucapan pendek sebagai bahasa lain. Bisa diganti kapan saja ke bahasa lain atau mode **multi-bahasa (`auto`/`multi`)** lewat `./scripts/stive_hybrid.sh lang` atau `/lang default <bahasa>`.
+- **Default terkunci ke Bahasa Indonesia (`id`)** agar STT **`mlx-whisper/large-v3-turbo`** (GPU Metal Apple Silicon, fallback `faster-whisper`) tidak salah menangkap ucapan pendek sebagai bahasa lain. Bisa diganti kapan saja ke bahasa lain atau mode **multi-bahasa (`auto`/`multi`)** lewat `./scripts/stive_hybrid.sh lang` atau `/lang default <bahasa>`.
 - **Opsi 1 TTS Gratis (`edge-tts`):** suara pria `id-ID-ArdiNeural` (ID), `en-GB-RyanNeural` (EN), `ja-JP-KeitaNeural` (JA), `jv-ID-DimasNeural` (Jawa).
 - **Opsi 2 TTS (`classai`):** via `POST /v1/audio/speech` — mendukung `elevenlabs-v4-turbo` (termasuk **Basa Jawa**) dan `openai-tts-mini` (`onyx`, hemat kredit). Cek katalog suara gratis lewat `./scripts/stive_hybrid.sh voices`.
 - **Male-Only Voice Lock & Telemetry:** memblokir fallback suara perempuan (macOS `Damayanti`/`Kyoko` dan Piper ID perempuan) serta menampilkan waktu `loading TTS`, `ketik→speak`, dan durasi audio.

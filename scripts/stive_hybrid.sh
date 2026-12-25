@@ -24,6 +24,7 @@ fi
 ANDY_NAME="${ANDY_NAME:-ANDY}"
 ANDY_ROUTING_MODE="${ANDY_ROUTING_MODE:-auto}"
 ANDY_LANGUAGE="${ANDY_LANGUAGE:-id}"
+ANDY_STT_BACKEND="${ANDY_STT_BACKEND:-auto}"
 ANDY_STT_MODEL="${ANDY_STT_MODEL:-large-v3-turbo}"
 ANDY_STT_COMPUTE_TYPE="${ANDY_STT_COMPUTE_TYPE:-int8}"
 ANDY_STT_HOTWORDS="${ANDY_STT_HOTWORDS:-}"
@@ -433,6 +434,7 @@ export ANDY_NAME
 export ANDY_ENV_FILE="${ENV_FILE}"
 export ANDY_ROUTING_MODE
 export ANDY_LANGUAGE
+export ANDY_STT_BACKEND
 export ANDY_STT_MODEL
 export ANDY_STT_COMPUTE_TYPE
 export ANDY_STT_HOTWORDS
@@ -606,6 +608,10 @@ PY
     exec ${PY_BIN} -m openjarvis.stive.cli profile ${POSITIONAL[@]+"${POSITIONAL[@]}"}
     ;;
   install-voice)
+    if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
+      exec uv pip install --python "${REPO_DIR}/.venv/bin/python" \
+        "mlx-whisper" "faster-whisper>=1.0" "av>=11,<19" "sounddevice>=0.5" "soundfile>=0.12" "edge-tts>=7.0" "piper-tts"
+    fi
     exec uv pip install --python "${REPO_DIR}/.venv/bin/python" \
       "faster-whisper>=1.0" "av>=11,<19" "sounddevice>=0.5" "soundfile>=0.12" "edge-tts>=7.0" "piper-tts"
     ;;

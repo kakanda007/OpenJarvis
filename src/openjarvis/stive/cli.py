@@ -690,7 +690,11 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print(f"ClassAI Key  : {'TERISI' if classai_key_set else 'KOSONG (isi configs/stive/.env.local)'}")
     print(f"Model cloud  : {classai_model}")
     print("-" * 56)
-    print(f"STT lokal    : faster-whisper={deps['faster_whisper']} | model={stt_model}")
+    stt_info = TrilingualSTT()
+    print(
+        f"STT lokal    : aktif={stt_info.active_backend} | model={stt_info.model_size} | "
+        f"mlx={deps['mlx_whisper']} | faster-whisper={deps['faster_whisper']}"
+    )
     print(f"Audio IO     : sounddevice={deps['sounddevice']} | soundfile={deps['soundfile']} | afplay={deps['afplay']} | say={deps['say']}")
     print(
         f"TTS Opsi 1 (edge)   : edge_tts={deps['edge_tts']} | "
@@ -751,7 +755,8 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print("  Tier 2 (ClassAI cloud) : ~1.5–4.0 dtk")
     print("  Loading edge-tts       : ~0.7–1.5 dtk (bisa naik jika retry jaringan)")
     print("  Loading Piper offline  : ~0.15–0.45 dtk (100% lokal, suara cowok)")
-    print(f"  STT whisper {stt_model:10s} : ~1.5–3.0 dtk (lokal, +hotwords)")
+    stt_lat = "~0.5–1.5 dtk (GPU Metal M1)" if stt_info.active_backend == "mlx-whisper" else "~1.5–4.5 dtk (CPU int8)"
+    print(f"  STT {stt_info.active_backend:14s}: {stt_lat}")
     return 0
 
 
@@ -1367,17 +1372,17 @@ def _cmd_warmup_tts(_args: argparse.Namespace) -> int:
 
 def _cmd_warmup_stt(args: argparse.Namespace) -> int:
     deps = voice_dependency_status()
-    if not deps["faster_whisper"]:
-        print("Error: faster-whisper belum terpasang. Jalankan './scripts/stive_hybrid.sh install-voice'.", file=sys.stderr)
+    if not (deps["mlx_whisper"] or deps["faster_whisper"]):
+        print("Error: mlx-whisper / faster-whisper belum terpasang. Jalankan './scripts/stive_hybrid.sh install-voice'.", file=sys.stderr)
         return 1
     stt = TrilingualSTT(model_size=args.model or None)
-    print(f"⏳ Mengunduh / menyiapkan model STT faster-whisper/{stt.model_size} (int8)...")
+    print(f"⏳ Mengunduh / menyiapkan model STT {stt.active_backend}/{stt.model_size}...")
     try:
         elapsed = stt.warmup()
     except KeyboardInterrupt:
         print("\nDibatalkan oleh pengguna.")
         return 130
-    print(f"✅ Model STT faster-whisper/{stt.model_size} siap digunakan ({elapsed:.1f} dtk).")
+    print(f"✅ Model STT {stt.active_backend}/{stt.model_size} siap digunakan ({elapsed:.1f} dtk).")
     return 0
 
 
@@ -1599,7 +1604,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
 
 def _cmd_voice(args: argparse.Namespace) -> int:
     deps = voice_dependency_status()
-    if not (deps["faster_whisper"] and deps["sounddevice"] and deps["soundfile"]):
+    if not ((deps["mlx_whisper"] or deps["faster_whisper"]) and deps["sounddevice"] and deps["soundfile"]):
         print(
             "Error: paket voice belum lengkap. Jalankan './scripts/stive_hybrid.sh install-voice'.",
             file=sys.stderr,
@@ -1621,9 +1626,9 @@ def _cmd_voice(args: argparse.Namespace) -> int:
     print("=" * 56)
     print("Tekan [Enter] untuk mulai bicara (berhenti otomatis saat hening),")
     print("atau ketik teks / slash command ('/lang id|auto|en|ja|jv', '/search <kata>', '/web auto|off', '/exit').")
-    print(f"STT: faster-whisper/{stt.model_size} | bahasa: {lang_pref} ({language_label(lang_pref)}) | mode: {mode}")
+    print(f"STT: {stt.active_backend}/{stt.model_size} | bahasa: {lang_pref} ({language_label(lang_pref)}) | mode: {mode}")
     print("-" * 56)
-    print(f"⏳ Menyiapkan model STT faster-whisper/{stt.model_size} (unduh hanya pertama kali)...")
+    print(f"⏳ Menyiapkan model STT {stt.active_backend}/{stt.model_size} (unduh hanya pertama kali)...")
     try:
         warm_s = stt.warmup()
         print(f"✅ Model STT siap ({warm_s:.1f} dtk).")
@@ -1824,7 +1829,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
         return 0
 
     deps = voice_dependency_status()
-    if not (deps["faster_whisper"] and deps["sounddevice"] and deps["soundfile"]):
+    if not ((deps["mlx_whisper"] or deps["faster_whisper"]) and deps["sounddevice"] and deps["soundfile"]):
         print(
             "Error: paket voice belum lengkap. Jalankan './scripts/stive_hybrid.sh install-voice'.",
             file=sys.stderr,
@@ -1869,7 +1874,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
     print("Suara        : bilang \"andy stop\" / \"stop listening\" / \"oke stop\" (pause), \"exit\" / \"keluar\" / \"andy exit\" (keluar)")
     print("Terminal lain: ./scripts/stive_hybrid.sh listen pause | resume | stop | status")
     print("-" * 64)
-    print(f"⏳ Menyiapkan model STT faster-whisper/{stt.model_size}...")
+    print(f"⏳ Menyiapkan model STT {stt.active_backend}/{stt.model_size}...")
     try:
         warm_s = stt.warmup()
         print(f"✅ Model STT siap ({warm_s:.1f} dtk).")
@@ -2478,12 +2483,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_face.add_argument("--tts-voice", default=None, help="Voice ID TTS override")
     p_face.set_defaults(func=_cmd_face)
 
-    p_tr = sub.add_parser("transcribe", help="Transkripsi file audio dengan faster-whisper")
+    p_tr = sub.add_parser("transcribe", help="Transkripsi file audio dengan STT lokal (mlx-whisper / faster-whisper)")
     p_tr.add_argument("--lang", default=None, help="id (default) | auto/multi | en | ja | jv")
-    p_tr.add_argument("audio_file", help="Path ke file audio (.wav/.mp3/.m4a)")
+    p_tr.add_argument("audio_file", help="Path ke file audio (.wav/.mp3/.m4a/.ogg)")
     p_tr.set_defaults(func=_cmd_transcribe)
 
-    p_warm = sub.add_parser("warmup-stt", help="Unduh dan cache model STT faster-whisper lebih dulu")
+    p_warm = sub.add_parser("warmup-stt", help="Unduh dan cache model STT lokal (mlx-whisper / faster-whisper)")
     p_warm.add_argument("--model", default=None, help="Ukuran model: large-v3-turbo (default) | small | medium")
     p_warm.set_defaults(func=_cmd_warmup_stt)
 

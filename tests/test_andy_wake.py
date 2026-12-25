@@ -211,7 +211,7 @@ def test_stt_large_v3_turbo_hotwords_and_nde_variants():
             captured.update(kwargs)
             return [_FakeSeg()], _FakeInfo()
 
-    stt = TrilingualSTT()
+    stt = TrilingualSTT(backend="faster-whisper")
     stt._model = _FakeWhisper()
     res = stt.transcribe_file(Path("dummy.wav"), language="id", beam_size=4)
     assert res.text == "Hey Andy cuaca Jakarta"
@@ -220,3 +220,57 @@ def test_stt_large_v3_turbo_hotwords_and_nde_variants():
     assert captured["vad_filter"] is True
     assert captured["vad_parameters"] == {"min_silence_duration_ms": 500, "speech_pad_ms": 400}
     assert captured["hotwords"] == DEFAULT_STT_HOTWORDS
+
+
+def test_mlx_whisper_repo_decoder_and_silence_guard(tmp_path: Path):
+    import math
+    import struct
+    import wave
+    from openjarvis.stive.voice import (
+        TrilingualSTT,
+        decode_audio_to_16k_float32,
+        resolve_mlx_whisper_repo,
+    )
+
+    assert resolve_mlx_whisper_repo("large-v3-turbo") == "mlx-community/whisper-large-v3-turbo"
+    assert resolve_mlx_whisper_repo("custom/org-model") == "custom/org-model"
+
+    wav_path = tmp_path / "tone.wav"
+    sr = 16000
+    n_samples = int(sr * 0.3)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        frames = [int(12000 * math.sin(2 * math.pi * 440 * i / sr)) for i in range(n_samples)]
+        wf.writeframes(struct.pack("<" + "h" * n_samples, *frames))
+
+    audio = decode_audio_to_16k_float32(wav_path)
+    assert str(audio.dtype) == "float32"
+    assert audio.ndim == 1
+    assert abs(len(audio) - n_samples) < 200
+
+    # Silence guard skips mlx transcribe completely
+    silent_wav = tmp_path / "silent.wav"
+    with wave.open(str(silent_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(b"\x00\x00" * n_samples)
+
+    called = {"count": 0}
+
+    class _FakeMlx:
+        def transcribe(self, arr, **kwargs):
+            called["count"] += 1
+            return {"text": "Hey Andy cuaca Jakarta", "language": "id", "segments": []}
+
+    stt = TrilingualSTT(backend="mlx", model_size="large-v3-turbo")
+    stt._mlx_module = _FakeMlx()
+    res_silent = stt.transcribe_file(silent_wav, language="id")
+    assert res_silent.text == "" and called["count"] == 0
+
+    res_tone = stt.transcribe_file(wav_path, language="id")
+    assert called["count"] == 1
+    assert res_tone.text == "Hey Andy cuaca Jakarta"
+    assert res_tone.language == "id"

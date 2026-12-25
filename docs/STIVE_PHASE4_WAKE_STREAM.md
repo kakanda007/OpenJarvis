@@ -36,6 +36,7 @@ Fase 4 menambahkan interaksi suara **hands-free** tanpa menekan `[Enter]` serta 
 ## Parameter Environment (`configs/stive/.env.local`)
 | Variabel | Default | Fungsi |
 | :--- | :--- | :--- |
+| `ANDY_STT_BACKEND` | `auto` | `auto` (`mlx-whisper` GPU Metal di Apple Silicon) / `mlx` / `faster-whisper` |
 | `ANDY_STT_MODEL` | `large-v3-turbo` | Model STT lokal (`large-v3-turbo` akurat, `small` ringan) |
 | `ANDY_STT_HOTWORDS` | *(bawaan)* | Kosakata prioritas untuk `faster-whisper` |
 | `ANDY_STREAM_TTS` | `true` | Streaming TTS per kalimat (`true` / `false`) |
