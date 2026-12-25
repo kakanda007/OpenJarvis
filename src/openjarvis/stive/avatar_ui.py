@@ -8,6 +8,7 @@ already-installed ``aiohttp`` + ``edge-tts`` (``WordBoundary`` timestamps) +
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import signal
@@ -48,6 +49,7 @@ _MAX_CACHED_AUDIO = 20
 _MAX_HISTORY_MESSAGES = 16
 
 _WORD_CLEAN_RE = re.compile(r"[^\w\u3040-\u30ff\u4e00-\u9faf]+")
+_PORTRAIT_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
 
 def default_avatar_path() -> Path:
@@ -56,6 +58,97 @@ def default_avatar_path() -> Path:
     if custom:
         return Path(custom).expanduser()
     return Path.home() / ".openjarvis" / "avatars" / "andy.glb"
+
+
+def default_portrait_path() -> Path:
+    """Return path to the active local 2D portrait image (PNG/JPG/WEBP)."""
+    custom = os.environ.get("ANDY_AVATAR_PORTRAIT", "").strip()
+    if custom:
+        return Path(custom).expanduser()
+    base_dir = Path.home() / ".openjarvis" / "avatars"
+    for ext in _PORTRAIT_EXTS:
+        cand = base_dir / f"andy_portrait{ext}"
+        if cand.is_file():
+            return cand
+    return base_dir / "andy_portrait.png"
+
+
+def validate_image_bytes(data: bytes) -> Optional[tuple[str, str]]:
+    """Validate PNG/JPEG/WEBP magic bytes and return ``(ext, mime_type)``."""
+    if not data or len(data) < 12:
+        return None
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png", "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg", "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp", "image/webp"
+    return None
+
+
+def _sample_rgb_patch(img_bgr: Any, cx: int, cy: int, radius: int = 4) -> list[int]:
+    import numpy as np
+
+    h, w = img_bgr.shape[:2]
+    x0 = max(0, cx - radius)
+    x1 = min(w, cx + radius + 1)
+    y0 = max(0, cy - radius)
+    y1 = min(h, cy + radius + 1)
+    if x1 <= x0 or y1 <= y0:
+        return [184, 134, 102]
+    patch = img_bgr[y0:y1, x0:x1]
+    mean_bgr = np.median(patch.reshape(-1, 3), axis=0)
+    return [int(mean_bgr[2]), int(mean_bgr[1]), int(mean_bgr[0])]
+
+
+def detect_portrait_landmarks(image_path: Path) -> Optional[dict[str, Any]]:
+    """Detect 5-point facial landmarks & skin/lip colors using cached YuNet ONNX."""
+    try:
+        import cv2
+        from openjarvis.stive.face import AndyFaceEngine
+
+        yunet_path = AndyFaceEngine().yunet_path
+        if not yunet_path.is_file() or not hasattr(cv2, "FaceDetectorYN"):
+            return None
+        img = cv2.imread(str(image_path))
+        if img is None:
+            return None
+        h, w = img.shape[:2]
+        if h <= 0 or w <= 0:
+            return None
+        detector = cv2.FaceDetectorYN.create(str(yunet_path), "", (w, h), 0.55, 0.3, 5000)
+        _ok, faces = detector.detect(img)
+        if faces is None or len(faces) == 0:
+            return None
+        # Choose largest detected face
+        best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
+        bx, by, bw, bh = float(best[0]), float(best[1]), float(best[2]), float(best[3])
+        rx, ry = float(best[4]), float(best[5])
+        lx, ly = float(best[6]), float(best[7])
+        nx, ny = float(best[8]), float(best[9])
+        mrx, mry = float(best[10]), float(best[11])
+        mlx, mly = float(best[12]), float(best[13])
+
+        cheek_x = int(round((rx + nx) * 0.5))
+        cheek_y = int(round((ry + ny) * 0.55))
+        mouth_cx = int(round((mrx + mlx) * 0.5))
+        mouth_cy = int(round((mry + mly) * 0.5))
+        patch_r = max(3, int(round(bw * 0.03)))
+
+        return {
+            "width": w,
+            "height": h,
+            "box": [round(bx / w, 4), round(by / h, 4), round(bw / w, 4), round(bh / h, 4)],
+            "right_eye": [round(rx / w, 4), round(ry / h, 4)],
+            "left_eye": [round(lx / w, 4), round(ly / h, 4)],
+            "nose": [round(nx / w, 4), round(ny / h, 4)],
+            "mouth_right": [round(mrx / w, 4), round(mry / h, 4)],
+            "mouth_left": [round(mlx / w, 4), round(mly / h, 4)],
+            "skin_rgb": _sample_rgb_patch(img, cheek_x, cheek_y, radius=patch_r),
+            "lip_rgb": _sample_rgb_patch(img, mouth_cx, mouth_cy, radius=max(2, patch_r // 2)),
+        }
+    except Exception:
+        return None
 
 
 def web_static_dir() -> Path:
@@ -227,6 +320,8 @@ class AndyAvatarServer:
         host: str = DEFAULT_UI_HOST,
         port: int = DEFAULT_UI_PORT,
         avatar_path: Path | None = None,
+        portrait_path: Path | None = None,
+        default_view: str | None = None,
         router: HybridRouter | None = None,
         tts: TrilingualTTS | None = None,
         stt: TrilingualSTT | None = None,
@@ -246,6 +341,10 @@ class AndyAvatarServer:
         self.host = host
         self.port = int(port)
         self.avatar_path = Path(avatar_path).expanduser() if avatar_path else default_avatar_path()
+        self.portrait_path = Path(portrait_path).expanduser() if portrait_path else default_portrait_path()
+        self.portrait_meta_path = self.portrait_path.parent / "portrait_meta.json"
+        raw_view = (default_view or os.environ.get("ANDY_UI_VIEW") or "3d").strip().lower()
+        self.default_view = "2d" if raw_view == "2d" else "3d"
         self.repo_dir = repo_dir or Path(__file__).resolve().parents[3]
         self.router = router or HybridRouter()
         self.tts = tts or TrilingualTTS(backend=tts_backend)
@@ -272,9 +371,30 @@ class AndyAvatarServer:
         self._audio_cache: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
         self._ws_clients: set[web.WebSocketResponse] = set()
 
+    def _resolve_existing_portrait(self) -> Optional[Path]:
+        if self.portrait_path.is_file():
+            return self.portrait_path
+        stem = self.portrait_path.stem
+        for ext in _PORTRAIT_EXTS:
+            cand = self.portrait_path.parent / f"{stem}{ext}"
+            if cand.is_file():
+                return cand
+        return None
+
+    def _read_portrait_landmarks(self) -> Optional[dict[str, Any]]:
+        if not self.portrait_meta_path.is_file():
+            return None
+        try:
+            data = json.loads(self.portrait_meta_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
     def _status_payload(self) -> dict[str, Any]:
         exists = self.avatar_path.is_file()
         size_mb = round(self.avatar_path.stat().st_size / (1024 * 1024), 2) if exists else 0.0
+        p_file = self._resolve_existing_portrait()
+        p_exists = p_file is not None
         stt_obj = self._stt
         if stt_obj is None:
             stt_backend = os.environ.get("ANDY_STT_BACKEND", "auto")
@@ -293,11 +413,15 @@ class AndyAvatarServer:
             "lang_label": language_label(self.lang),
             "tts_backend": self.tts_backend,
             "web_mode": self.web_mode,
+            "default_view": self.default_view,
             "stt_backend": stt_backend,
             "stt_model": stt_model,
             "avatar_exists": exists,
             "avatar_name": self.avatar_path.name,
             "avatar_size_mb": size_mb,
+            "portrait_exists": p_exists,
+            "portrait_name": p_file.name if p_file is not None else "",
+            "portrait_landmarks": self._read_portrait_landmarks() if p_exists else None,
             "ollama_online": ollama_ok,
             "local_model": self.router.local_model,
             "cloud_model": self.router.cloud_model,
@@ -522,6 +646,64 @@ class AndyAvatarServer:
         await self._broadcast({"type": "avatar_updated", "ts": time.time()})
         return web.json_response(self._status_payload())
 
+    async def _handle_portrait_get(self, _request: web.Request) -> web.Response:
+        target = self._resolve_existing_portrait()
+        if target is None:
+            return web.json_response({"error": "Foto portrait kustom belum diunggah."}, status=404)
+        ext = target.suffix.lower()
+        mime = "image/jpeg" if ext in (".jpg", ".jpeg") else f"image/{ext.lstrip('.')}"
+        return web.FileResponse(target, headers={"Content-Type": mime, "Cache-Control": "no-cache"})
+
+    async def _handle_portrait_upload(self, request: web.Request) -> web.Response:
+        data = b""
+        if request.content_type.startswith("multipart/"):
+            reader = await request.multipart()
+            while True:
+                part = await reader.next()
+                if part is None:
+                    break
+                if part.name in ("portrait", "file"):
+                    data = await part.read(decode=False)
+                    break
+        else:
+            data = await request.read()
+
+        info = validate_image_bytes(data)
+        if info is None:
+            return web.json_response(
+                {"error": "File tidak valid. Gunakan gambar PNG, JPG, atau WEBP."},
+                status=400,
+            )
+        ext, _mime = info
+        self.portrait_path.parent.mkdir(parents=True, exist_ok=True)
+        stem = self.portrait_path.stem
+        for old_ext in _PORTRAIT_EXTS:
+            old_file = self.portrait_path.parent / f"{stem}{old_ext}"
+            if old_file.is_file():
+                old_file.unlink(missing_ok=True)
+        dest = self.portrait_path.parent / f"{stem}{ext}"
+        tmp = dest.with_suffix(dest.suffix + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+        self.portrait_path = dest
+
+        landmarks = await asyncio.to_thread(detect_portrait_landmarks, dest)
+        if landmarks is not None:
+            self.portrait_meta_path.write_text(json.dumps(landmarks, indent=2), encoding="utf-8")
+        else:
+            self.portrait_meta_path.unlink(missing_ok=True)
+
+        await self._broadcast({"type": "portrait_updated", "ts": time.time()})
+        return web.json_response(self._status_payload())
+
+    async def _handle_portrait_delete(self, _request: web.Request) -> web.Response:
+        stem = self.portrait_path.stem
+        for ext in _PORTRAIT_EXTS:
+            (self.portrait_path.parent / f"{stem}{ext}").unlink(missing_ok=True)
+        self.portrait_meta_path.unlink(missing_ok=True)
+        await self._broadcast({"type": "portrait_updated", "ts": time.time()})
+        return web.json_response(self._status_payload())
+
     async def _handle_status(self, _request: web.Request) -> web.Response:
         return web.json_response(self._status_payload())
 
@@ -688,6 +870,9 @@ class AndyAvatarServer:
         app.router.add_get("/", self._handle_index)
         app.router.add_get("/avatar/model.glb", self._handle_avatar_glb)
         app.router.add_post("/api/avatar/upload", self._handle_avatar_upload)
+        app.router.add_get("/avatar/portrait", self._handle_portrait_get)
+        app.router.add_post("/api/portrait/upload", self._handle_portrait_upload)
+        app.router.add_delete("/api/portrait", self._handle_portrait_delete)
         app.router.add_get("/api/status", self._handle_status)
         app.router.add_post("/api/settings", self._handle_settings)
         app.router.add_post("/api/chat", self._handle_chat)
@@ -723,7 +908,10 @@ __all__ = [
     "DEFAULT_UI_PORT",
     "AndyAvatarServer",
     "default_avatar_path",
+    "default_portrait_path",
+    "detect_portrait_landmarks",
     "ensure_default_avatar",
+    "validate_image_bytes",
     "web_static_dir",
     "words_to_viseme_cues",
 ]

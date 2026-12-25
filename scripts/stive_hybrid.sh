@@ -68,7 +68,9 @@ TELEGRAM_ALLOWED_USER_IDS="${TELEGRAM_ALLOWED_USER_IDS:-}"
 TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-}"
 TELEGRAM_VOICE_REPLY="${TELEGRAM_VOICE_REPLY:-auto}"
 ANDY_UI_PORT="${ANDY_UI_PORT:-8765}"
+ANDY_UI_VIEW="${ANDY_UI_VIEW:-3d}"
 ANDY_AVATAR_GLB="${ANDY_AVATAR_GLB:-}"
+ANDY_AVATAR_PORTRAIT="${ANDY_AVATAR_PORTRAIT:-}"
 CLASSAI_BASE_URL="${CLASSAI_BASE_URL:-https://router.classai.id/v1}"
 CLASSAI_API_KEY="${CLASSAI_API_KEY:-}"
 CLASSAI_MODEL="${CLASSAI_MODEL:-claude-sonnet-5.5}"
@@ -119,8 +121,8 @@ Penggunaan:
   ./scripts/stive_hybrid.sh telegram [status|start|test-send] [opsi]
       Telegram Bot Bridge untuk chat & voice note ANDY dari HP (wajib allowlist User ID).
 
-  ./scripts/stive_hybrid.sh ui [start|warmup|status] [--port 8765] [--avatar file.glb] [--no-open]
-      ANDY 3D Avatar Console (Opsi 1): Three.js WebGL + lip-sync WordBoundary + Mic browser.
+  ./scripts/stive_hybrid.sh ui [start|warmup|status] [--view 3d|2d] [--port 8765] [--avatar file.glb] [--portrait foto.png]
+      ANDY Visual Console — Opsi 1 (3D GLB Avatar) & Opsi 2 (2D Portrait HUD Jarvis) + lip-sync.
 
   ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
       Tes TTS langsung (edge-tts + fallback offline macOS say).
@@ -235,7 +237,9 @@ TELEGRAM_FLAG=0
 VOICE_REPLY_OVERRIDE=""
 UI_HOST_OVERRIDE=""
 UI_PORT_OVERRIDE=""
+UI_VIEW_OVERRIDE=""
 UI_AVATAR_OVERRIDE=""
+UI_PORTRAIT_OVERRIDE=""
 NO_OPEN_FLAG=0
 NO_DOWNLOAD_FLAG=0
 FORCE_FLAG=0
@@ -365,8 +369,16 @@ while [[ $# -gt 0 ]]; do
       UI_PORT_OVERRIDE="$2"
       shift 2
       ;;
+    --view)
+      UI_VIEW_OVERRIDE="$2"
+      shift 2
+      ;;
     --avatar)
       UI_AVATAR_OVERRIDE="$2"
+      shift 2
+      ;;
+    --portrait)
+      UI_PORTRAIT_OVERRIDE="$2"
       shift 2
       ;;
     --no-open)
@@ -489,7 +501,9 @@ export CLASSAI_TTS_SPEED
 export ANDY_PIPER_DIR
 export ANDY_PIPER_VOICE_ID
 export ANDY_UI_PORT
+export ANDY_UI_VIEW
 export ANDY_AVATAR_GLB
+export ANDY_AVATAR_PORTRAIT
 export ANDY_PIPER_VOICE_EN
 export ANDY_PIPER_VOICE_JA
 export ANDY_PIPER_VOICE_JV
@@ -767,8 +781,14 @@ PY
     if [[ -n "${UI_PORT_OVERRIDE}" ]]; then
       UI_ARGS+=("--port" "${UI_PORT_OVERRIDE}")
     fi
+    if [[ -n "${UI_VIEW_OVERRIDE}" ]]; then
+      UI_ARGS+=("--view" "${UI_VIEW_OVERRIDE}")
+    fi
     if [[ -n "${UI_AVATAR_OVERRIDE}" ]]; then
       UI_ARGS+=("--avatar" "${UI_AVATAR_OVERRIDE}")
+    fi
+    if [[ -n "${UI_PORTRAIT_OVERRIDE}" ]]; then
+      UI_ARGS+=("--portrait" "${UI_PORTRAIT_OVERRIDE}")
     fi
     if [[ -n "${ENGINE_OVERRIDE}" ]]; then
       UI_ARGS+=("--engine" "${ENGINE_OVERRIDE}")

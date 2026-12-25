@@ -66,6 +66,7 @@ def test_avatar_server_routes_and_audio_cache(tmp_path: Path):
             assert "ANDY" in html and "GLTFLoader" in html
             assert 'id="stopBtn"' in html and "/api/avatar/upload" in html
             assert 'id="shutdownBtn"' in html and "DRACOLoader" in html and "MeshoptDecoder" in html
+            assert 'id="hud2dCanvas"' in html and 'data-view="2d"' in html and "/api/portrait/upload" in html
 
             r_glb = await client.get("/avatar/model.glb")
             assert r_glb.status == 200
@@ -192,5 +193,67 @@ def test_avatar_server_shutdown_endpoint(tmp_path: Path):
             assert data["ok"] is True
             await asyncio.sleep(0.35)
             assert called["count"] == 1
+
+    asyncio.run(_run())
+
+
+def test_validate_image_bytes_and_portrait_upload_lifecycle(tmp_path: Path):
+    from aiohttp import FormData
+    from openjarvis.stive.avatar_ui import validate_image_bytes
+
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 32
+    jpg_bytes = b"\xff\xd8\xff\xe0" + b"\x00" * 24
+    webp_bytes = b"RIFF" + b"\x18\x00\x00\x00" + b"WEBP" + b"\x00" * 16
+
+    assert validate_image_bytes(png_bytes) == (".png", "image/png")
+    assert validate_image_bytes(jpg_bytes) == (".jpg", "image/jpeg")
+    assert validate_image_bytes(webp_bytes) == (".webp", "image/webp")
+    assert validate_image_bytes(b"NOT_AN_IMAGE_DATA") is None
+
+    router = HybridRouter(
+        local_model="qwen2.5:3b",
+        cloud_model="claude-sonnet-5.5",
+        routing_mode="auto",
+        ollama_health_fn=lambda: False,
+        classai_health_fn=lambda: False,
+    )
+    server = AndyAvatarServer(
+        avatar_path=tmp_path / "missing.glb",
+        portrait_path=tmp_path / "andy_portrait.png",
+        default_view="2d",
+        router=router,
+        memory_store=AndyMemoryStore(base_dir=tmp_path),
+        ollama_health_fn=lambda: False,
+    )
+
+    async def _run():
+        async with TestClient(TestServer(server.build_app())) as client:
+            r_st0 = await client.get("/api/status")
+            st0 = await r_st0.json()
+            assert st0["default_view"] == "2d" and st0["portrait_exists"] is False
+
+            bad = FormData()
+            bad.add_field("portrait", b"BAD_DATA_HERE", filename="bad.txt", content_type="text/plain")
+            r_bad = await client.post("/api/portrait/upload", data=bad)
+            assert r_bad.status == 400
+
+            good = FormData()
+            good.add_field("portrait", png_bytes, filename="wajah.png", content_type="image/png")
+            r_ok = await client.post("/api/portrait/upload", data=good)
+            assert r_ok.status == 200
+            st1 = await r_ok.json()
+            assert st1["portrait_exists"] is True
+
+            r_get = await client.get("/avatar/portrait")
+            assert r_get.status == 200
+            assert await r_get.read() == png_bytes
+
+            r_del = await client.delete("/api/portrait")
+            assert r_del.status == 200
+            st2 = await r_del.json()
+            assert st2["portrait_exists"] is False
+
+            r_404 = await client.get("/avatar/portrait")
+            assert r_404.status == 404
 
     asyncio.run(_run())

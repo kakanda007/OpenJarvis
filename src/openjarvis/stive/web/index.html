@@ -58,6 +58,40 @@
       height: 100%;
       display: none;
     }
+    #hud2dCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+    .view-switch {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(13, 20, 36, 0.78);
+      backdrop-filter: blur(8px);
+      pointer-events: auto;
+      gap: 2px;
+    }
+    .view-btn {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .view-btn:hover { color: var(--text); }
+    .view-btn.active {
+      background: var(--accent);
+      color: #04101b;
+    }
     .stage-hud-top {
       position: relative;
       z-index: 5;
@@ -372,6 +406,7 @@
   <div class="app">
     <section class="stage-wrap">
       <canvas id="stage3d"></canvas>
+      <canvas id="hud2dCanvas"></canvas>
       <canvas id="fallbackCanvas"></canvas>
 
       <div id="loadBanner">
@@ -382,7 +417,11 @@
       <div class="stage-hud-top">
         <div class="brand">
           <span id="brandDot" class="brand-mark"></span>
-          <span class="brand-title">ANDY · 3D AVATAR</span>
+          <span id="brandTitle" class="brand-title">ANDY · 3D AVATAR</span>
+        </div>
+        <div class="view-switch" role="tablist" aria-label="Mode Visual">
+          <button type="button" class="view-btn active" data-view="3d">3D Avatar</button>
+          <button type="button" class="view-btn" data-view="2d">2D HUD</button>
         </div>
         <div id="statusPill" class="status-pill">STANDBY</div>
       </div>
@@ -394,9 +433,13 @@
           <div class="stage-actions">
             <button id="stopBtn" class="hud-btn stop-btn" type="button" title="Hentikan suara, mic, atau permintaan aktif (Esc)">⏹ Stop</button>
             <button id="muteBtn" class="hud-btn" type="button">Suara: ON</button>
-            <button id="avatarBtn" class="hud-btn" type="button" title="Ganti model avatar 3D (.glb)">Ganti Avatar</button>
+            <button id="avatarBtn" class="hud-btn view-3d-only" type="button" title="Ganti model avatar 3D (.glb)">Ganti Avatar</button>
             <input id="avatarFile" type="file" accept=".glb" style="display:none;" />
-            <button id="resetCamBtn" class="hud-btn" type="button">Reset Kamera</button>
+            <button id="resetCamBtn" class="hud-btn view-3d-only" type="button">Reset Kamera</button>
+            <button id="portraitBtn" class="hud-btn view-2d-only" type="button" style="display:none;" title="Unggah foto wajah PNG/JPG/WEBP untuk HUD 2D">Ganti Foto</button>
+            <input id="portraitFile" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" style="display:none;" />
+            <button id="photoMouthBtn" class="hud-btn view-2d-only" type="button" style="display:none;" title="Tampilkan/sembunyikan overlay mulut & kedip pada foto">Mulut: ON</button>
+            <button id="portraitResetBtn" class="hud-btn view-2d-only" type="button" style="display:none;" title="Kembali ke ilustrasi Indonesia bawaan">Ilustrasi</button>
             <button id="shutdownBtn" class="hud-btn stop-btn" type="button" title="Matikan server UI lokal ANDY">Matikan UI</button>
           </div>
         </div>
@@ -462,7 +505,11 @@
 
   <script type="module">
     const stageCanvas = document.getElementById('stage3d');
+    const hud2dCanvas = document.getElementById('hud2dCanvas');
+    const hud2dCtx = hud2dCanvas.getContext('2d');
     const fallbackCanvas = document.getElementById('fallbackCanvas');
+    const brandTitle = document.getElementById('brandTitle');
+    const viewBtns = Array.from(document.querySelectorAll('.view-btn'));
     const waveCanvas = document.getElementById('waveCanvas');
     const waveCtx = waveCanvas.getContext('2d');
     const loadBanner = document.getElementById('loadBanner');
@@ -482,6 +529,10 @@
     const avatarBtn = document.getElementById('avatarBtn');
     const avatarFile = document.getElementById('avatarFile');
     const resetCamBtn = document.getElementById('resetCamBtn');
+    const portraitBtn = document.getElementById('portraitBtn');
+    const portraitFile = document.getElementById('portraitFile');
+    const photoMouthBtn = document.getElementById('photoMouthBtn');
+    const portraitResetBtn = document.getElementById('portraitResetBtn');
     const clearBtn = document.getElementById('clearBtn');
     const modeSel = document.getElementById('modeSel');
     const langSel = document.getElementById('langSel');
@@ -875,6 +926,7 @@
         let lastWord = '';
         function animate(now) {
           requestAnimationFrame(animate);
+          if (activeView === '2d') return;
           const tSec = now * 0.001;
           const energy = getAudioEnergy();
           const sync = sampleLipSync(now);
@@ -1290,15 +1342,545 @@
       } catch (_) {}
     }
 
+    // ── Opsi 2: 2D / Semi-Realistis Portrait + HUD Hologram Jarvis ──
+    const urlViewParam = new URLSearchParams(location.search).get('view');
+    let activeView = (urlViewParam === '2d' || urlViewParam === '3d')
+      ? urlViewParam
+      : (localStorage.getItem('andy_ui_view') || '3d');
+    let threeBooted = false;
+    let customPortraitImg = null;
+    let customPortraitExists = false;
+    let portraitLandmarks = null;
+    let showPhotoMouth = true;
+    let hud2dBlink = 0;
+    let hud2dBlinkPhase = 0;
+    let hud2dNextBlink = performance.now() + 2400;
+    let hud2dMouth = { open: 0.04, width: 0.9, round: 0, teeth: 0, lipPress: 0 };
+    let hud2dLastWord = '';
+
+    const VISEME_2D = {
+      sil: { open: 0.04, width: 0.90, round: 0.0, teeth: 0.0, lipPress: 0.0 },
+      aa:  { open: 0.94, width: 0.92, round: 0.15, teeth: 0.45, lipPress: 0.0 },
+      I:   { open: 0.36, width: 1.18, round: 0.0, teeth: 0.85, lipPress: 0.0 },
+      U:   { open: 0.38, width: 0.50, round: 0.96, teeth: 0.10, lipPress: 0.0 },
+      E:   { open: 0.54, width: 1.06, round: 0.0, teeth: 0.65, lipPress: 0.0 },
+      O:   { open: 0.76, width: 0.62, round: 0.86, teeth: 0.20, lipPress: 0.0 },
+      PP:  { open: 0.02, width: 0.86, round: 0.0, teeth: 0.0, lipPress: 1.0 },
+      FF:  { open: 0.18, width: 0.94, round: 0.0, teeth: 0.95, lipPress: 0.35 },
+      SS:  { open: 0.22, width: 1.05, round: 0.0, teeth: 0.90, lipPress: 0.10 },
+      DD:  { open: 0.34, width: 0.96, round: 0.0, teeth: 0.75, lipPress: 0.0 },
+      kk:  { open: 0.42, width: 0.88, round: 0.10, teeth: 0.40, lipPress: 0.0 },
+      nn:  { open: 0.28, width: 0.94, round: 0.0, teeth: 0.55, lipPress: 0.15 },
+      RR:  { open: 0.40, width: 0.80, round: 0.45, teeth: 0.35, lipPress: 0.0 },
+      CH:  { open: 0.32, width: 0.76, round: 0.60, teeth: 0.70, lipPress: 0.0 },
+      TH:  { open: 0.24, width: 0.96, round: 0.0, teeth: 0.85, lipPress: 0.0 },
+    };
+
+    function syncViewButtons() {
+      const is2D = activeView === '2d';
+      viewBtns.forEach((b) => b.classList.toggle('active', b.dataset.view === activeView));
+      brandTitle.textContent = is2D ? 'ANDY · 2D HUD' : 'ANDY · 3D AVATAR';
+      stageCanvas.style.display = (!is2D && !useFallback) ? 'block' : 'none';
+      fallbackCanvas.style.display = (!is2D && useFallback) ? 'block' : 'none';
+      hud2dCanvas.style.display = is2D ? 'block' : 'none';
+      document.querySelectorAll('.view-3d-only').forEach((el) => {
+        el.style.display = is2D ? 'none' : '';
+      });
+      document.querySelectorAll('.view-2d-only').forEach((el) => {
+        if (!is2D) {
+          el.style.display = 'none';
+        } else if (el.id === 'portraitResetBtn' || el.id === 'photoMouthBtn') {
+          el.style.display = customPortraitExists ? '' : 'none';
+        } else {
+          el.style.display = '';
+        }
+      });
+      if (is2D) {
+        loadBanner.classList.add('hidden');
+      } else if (!threeBooted) {
+        threeBooted = true;
+        initThree();
+      }
+    }
+
+    function setViewMode(mode, persist = true) {
+      activeView = mode === '2d' ? '2d' : '3d';
+      if (persist) {
+        try { localStorage.setItem('andy_ui_view', activeView); } catch (_) {}
+      }
+      syncViewButtons();
+    }
+
+    function loadCustomPortraitImage() {
+      if (!customPortraitExists) {
+        customPortraitImg = null;
+        return;
+      }
+      const img = new Image();
+      img.onload = () => { customPortraitImg = img; };
+      img.onerror = () => { customPortraitImg = null; };
+      img.src = '/avatar/portrait?v=' + Date.now();
+    }
+
+    function drawArticulatedMouth(ctx, mx, my, halfWBase, openHBase, lipTopColor, lipBotColor, teethColor) {
+      const m = hud2dMouth;
+      const halfW = halfWBase * m.width;
+      const openH = Math.max(0.8, openHBase * m.open);
+      const cornerLift = appState === 'standby' ? -halfWBase * 0.1 : (m.lipPress > 0.5 ? 0 : -halfWBase * 0.04);
+
+      ctx.save();
+      ctx.translate(mx, my);
+
+      if (m.open < 0.08 && m.lipPress >= 0.4) {
+        ctx.strokeStyle = lipTopColor;
+        ctx.lineWidth = Math.max(2.2, halfWBase * 0.22);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-halfW, 0);
+        ctx.quadraticCurveTo(0, halfWBase * 0.08, halfW, 0);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      if (m.open < 0.11) {
+        ctx.strokeStyle = lipTopColor;
+        ctx.lineWidth = Math.max(2.0, halfWBase * 0.18);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-halfW, cornerLift);
+        ctx.quadraticCurveTo(0, openHBase * 0.20, halfW, cornerLift);
+        ctx.stroke();
+        ctx.fillStyle = lipBotColor;
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.ellipse(0, openHBase * 0.25, halfW * 0.65, Math.max(1.8, openHBase * 0.16), 0, 0, Math.PI);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.restore();
+        return;
+      }
+
+      ctx.beginPath();
+      if (m.round > 0.5) {
+        ctx.ellipse(0, openHBase * 0.12, halfW * 0.85, openH * 0.84, 0, 0, Math.PI * 2);
+      } else {
+        ctx.moveTo(-halfW, cornerLift);
+        ctx.quadraticCurveTo(0, -openH * 0.68, halfW, cornerLift);
+        ctx.quadraticCurveTo(0, openH * 1.12, -halfW, cornerLift);
+        ctx.closePath();
+      }
+      ctx.fillStyle = '#331015';
+      ctx.fill();
+
+      ctx.save();
+      ctx.clip();
+      if (m.teeth > 0.05) {
+        ctx.fillStyle = teethColor;
+        const th = Math.min(openH * 0.68, openHBase * 0.48) * (0.5 + 0.5 * m.teeth);
+        ctx.fillRect(-halfW, -openH * 0.72, halfW * 2, th + openH * 0.22);
+      }
+      if (m.open > 0.35) {
+        ctx.fillStyle = '#9e474e';
+        ctx.beginPath();
+        ctx.ellipse(0, openH * 0.88, halfW * 0.58, openH * 0.52, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = lipBotColor;
+      ctx.lineWidth = Math.max(1.8, halfWBase * 0.14);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawBuiltinIndonesianPortrait(ctx, cx, cy, rInner, tSec, blink, acc) {
+      const s = rInner / 84;
+      const breath = Math.sin(tSec * 1.9) * 1.8 * s;
+      const tilt = appState === 'listening' ? 0.025
+        : appState === 'thinking' ? -0.02 + Math.sin(tSec * 1.2) * 0.015
+        : Math.sin(tSec * 1.0) * 0.012 + (appState === 'speaking' ? Math.sin(tSec * 4.0) * 0.012 : 0);
+
+      ctx.save();
+      ctx.translate(cx, cy + breath - (appState === 'speaking' ? hud2dMouth.open * 1.6 * s : 0));
+      ctx.rotate(tilt);
+      ctx.scale(s, s);
+
+      // Shoulders & dark navy smart-casual blazer
+      ctx.fillStyle = '#162032';
+      ctx.beginPath();
+      ctx.moveTo(-82, 98);
+      ctx.quadraticCurveTo(-72, 50, -28, 43);
+      ctx.lineTo(28, 43);
+      ctx.quadraticCurveTo(72, 50, 82, 98);
+      ctx.closePath();
+      ctx.fill();
+
+      // Shirt & lapels
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.moveTo(-18, 42); ctx.lineTo(0, 74); ctx.lineTo(18, 42); ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#24344e';
+      ctx.beginPath();
+      ctx.moveTo(-28, 43); ctx.lineTo(-14, 42); ctx.lineTo(0, 82); ctx.lineTo(-20, 88); ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(28, 43); ctx.lineTo(14, 42); ctx.lineTo(0, 82); ctx.lineTo(20, 88); ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = acc;
+      ctx.beginPath(); ctx.arc(0, 83, 2.6, 0, Math.PI * 2); ctx.fill();
+
+      // Neck (sawo matang warm skin tone)
+      const neckGrad = ctx.createLinearGradient(-15, 22, 15, 52);
+      neckGrad.addColorStop(0, '#b27b56');
+      neckGrad.addColorStop(0.5, '#cd966f');
+      neckGrad.addColorStop(1, '#ae7752');
+      ctx.fillStyle = neckGrad;
+      ctx.beginPath();
+      ctx.roundRect(-14, 22, 28, 34, 8);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(54, 28, 16, 0.34)';
+      ctx.beginPath(); ctx.ellipse(0, 32, 16, 9, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Ears
+      ctx.fillStyle = '#b9825c';
+      ctx.beginPath(); ctx.ellipse(-34, -4, 6, 11, -0.1, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(34, -4, 6, 11, 0.1, 0, Math.PI * 2); ctx.fill();
+
+      // Face contour (Indonesian male warm sawo matang)
+      const faceGrad = ctx.createRadialGradient(-9, -22, 6, 0, -4, 52);
+      faceGrad.addColorStop(0, '#d9a47d');
+      faceGrad.addColorStop(0.65, '#c68d65');
+      faceGrad.addColorStop(1, '#a9724d');
+      ctx.fillStyle = faceGrad;
+      ctx.beginPath();
+      ctx.moveTo(-33, -22);
+      ctx.quadraticCurveTo(-34, 9, -22, 24);
+      ctx.quadraticCurveTo(-9, 36, 0, 36);
+      ctx.quadraticCurveTo(9, 36, 22, 24);
+      ctx.quadraticCurveTo(34, 9, 33, -22);
+      ctx.quadraticCurveTo(32, -52, 0, -54);
+      ctx.quadraticCurveTo(-32, -52, -33, -22);
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle cheekbone & jaw shading
+      ctx.strokeStyle = 'rgba(65, 34, 18, 0.25)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(-25, 16); ctx.quadraticCurveTo(0, 34, 25, 16); ctx.stroke();
+
+      // Neat short black hair
+      ctx.fillStyle = '#12161e';
+      ctx.beginPath();
+      ctx.moveTo(-35, -18);
+      ctx.quadraticCurveTo(-39, -56, -8, -62);
+      ctx.quadraticCurveTo(22, -68, 36, -42);
+      ctx.quadraticCurveTo(38, -24, 34, -14);
+      ctx.quadraticCurveTo(30, -32, 20, -39);
+      ctx.quadraticCurveTo(4, -31, -18, -36);
+      ctx.quadraticCurveTo(-28, -32, -35, -18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#2d3a4f';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-18, -50); ctx.quadraticCurveTo(4, -57, 22, -45); ctx.stroke();
+
+      // Eyebrows
+      const browLift = appState === 'listening' ? -2.4
+        : appState === 'speaking' ? -hud2dMouth.open * 2.2
+        : appState === 'thinking' ? 0.6 : 0;
+      ctx.strokeStyle = '#151921';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-23, -17 + browLift); ctx.quadraticCurveTo(-15, -21 + browLift, -7, -18 + browLift); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(7, -18 + browLift); ctx.quadraticCurveTo(15, -21 + browLift, 23, -17 + browLift); ctx.stroke();
+
+      // Eyes with dark warm brown iris & natural blinking
+      const gazeX = appState === 'thinking' ? Math.sin(tSec * 2.0) * 2.0 : Math.sin(tSec * 0.65) * 0.6;
+      const gazeY = appState === 'thinking' ? -1.4 : 0;
+      const eyeOpen = Math.max(0.08, 1 - blink);
+      for (const ex of [-14.5, 14.5]) {
+        ctx.save();
+        ctx.translate(ex, -7);
+        ctx.scale(1, eyeOpen);
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath(); ctx.ellipse(0, 0, 7.2, 4.4, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#2b1c12';
+        ctx.beginPath(); ctx.arc(gazeX, gazeY, 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#090b10';
+        ctx.beginPath(); ctx.arc(gazeX, gazeY, 1.6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(gazeX - 1.1, gazeY - 1.2, 0.9, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#151921';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-7.5, 0.5); ctx.quadraticCurveTo(0, -5.2, 7.5, 0.5); ctx.stroke();
+        ctx.restore();
+      }
+
+      // Nose bridge
+      ctx.strokeStyle = 'rgba(72, 38, 22, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-1, -6);
+      ctx.quadraticCurveTo(1, 5, -3, 8);
+      ctx.quadraticCurveTo(0, 10.6, 4, 8.2);
+      ctx.stroke();
+
+      // Lip-synced viseme mouth
+      drawArticulatedMouth(ctx, 0, 19.5, 13.5, 10.8, '#8d4c42', '#ab5e53', '#f1f5f9');
+      ctx.restore();
+    }
+
+    function drawUploadedPhotoPortrait(ctx, cx, cy, rInner, tSec, blink) {
+      const img = customPortraitImg;
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      const lm = portraitLandmarks;
+      const breath = Math.sin(tSec * 1.8) * 2.2;
+      const tilt = appState === 'listening' ? 0.014 : Math.sin(tSec * 0.9) * 0.008;
+
+      // Compute crop framing centered on YuNet face box (or image center)
+      let fcx = 0.5, fcy = 0.45, scaleBase = (rInner * 2.05) / Math.min(iw, ih);
+      if (lm && Array.isArray(lm.box) && lm.box.length === 4) {
+        fcx = lm.box[0] + lm.box[2] * 0.5;
+        fcy = lm.box[1] + lm.box[3] * 0.52;
+        const facePx = Math.max(lm.box[2] * iw, lm.box[3] * ih);
+        if (facePx > 20) {
+          scaleBase = Math.max((rInner * 2.0) / Math.min(iw, ih), (rInner * 1.25) / facePx);
+        }
+      }
+      const drawW = iw * scaleBase;
+      const drawH = ih * scaleBase;
+      const dx = cx - fcx * drawW;
+      const dy = cy - fcy * drawH + breath;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(tilt);
+      ctx.translate(-cx, -cy);
+      ctx.drawImage(img, dx, dy, drawW, drawH);
+
+      // Subtle holographic tint
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.05)';
+      ctx.fillRect(cx - rInner, cy - rInner, rInner * 2, rInner * 2);
+
+      // Color-matched blinking eyelids & articulated mouth when YuNet landmarks exist
+      if (showPhotoMouth && lm && Array.isArray(lm.skin_rgb) && Array.isArray(lm.lip_rgb)) {
+        const skin = `rgb(${lm.skin_rgb[0]},${lm.skin_rgb[1]},${lm.skin_rgb[2]})`;
+        const lip = `rgb(${lm.lip_rgb[0]},${lm.lip_rgb[1]},${lm.lip_rgb[2]})`;
+        const lipDark = `rgb(${Math.max(0, lm.lip_rgb[0] - 28)},${Math.max(0, lm.lip_rgb[1] - 24)},${Math.max(0, lm.lip_rgb[2] - 22)})`;
+
+        if (blink > 0.08 && Array.isArray(lm.right_eye) && Array.isArray(lm.left_eye)) {
+          const eyeDist = Math.hypot((lm.left_eye[0] - lm.right_eye[0]) * drawW, (lm.left_eye[1] - lm.right_eye[1]) * drawH);
+          const ew = Math.max(6, eyeDist * 0.24);
+          const eh = Math.max(3, ew * 0.52 * blink);
+          for (const ep of [lm.right_eye, lm.left_eye]) {
+            ctx.fillStyle = skin;
+            ctx.beginPath();
+            ctx.ellipse(dx + ep[0] * drawW, dy + ep[1] * drawH, ew, eh, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(20, 14, 12, 0.65)';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(dx + ep[0] * drawW - ew, dy + ep[1] * drawH);
+            ctx.quadraticCurveTo(dx + ep[0] * drawW, dy + ep[1] * drawH + eh * 0.5, dx + ep[0] * drawW + ew, dy + ep[1] * drawH);
+            ctx.stroke();
+          }
+        }
+
+        if (hud2dMouth.open > 0.12 && Array.isArray(lm.mouth_right) && Array.isArray(lm.mouth_left)) {
+          const mx = dx + ((lm.mouth_right[0] + lm.mouth_left[0]) * 0.5) * drawW;
+          const my = dy + ((lm.mouth_right[1] + lm.mouth_left[1]) * 0.5) * drawH;
+          const mw = Math.hypot((lm.mouth_left[0] - lm.mouth_right[0]) * drawW, (lm.mouth_left[1] - lm.mouth_right[1]) * drawH);
+          drawArticulatedMouth(ctx, mx, my, Math.max(10, mw * 0.56), Math.max(7, mw * 0.42), lipDark, lip, '#f1f5f9');
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawHud2D(now) {
+      requestAnimationFrame(drawHud2D);
+      if (activeView !== '2d') return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = hud2dCanvas.clientWidth || 640;
+      const h = hud2dCanvas.clientHeight || 520;
+      if (hud2dCanvas.width !== Math.round(w * dpr) || hud2dCanvas.height !== Math.round(h * dpr)) {
+        hud2dCanvas.width = Math.round(w * dpr);
+        hud2dCanvas.height = Math.round(h * dpr);
+      }
+
+      const ctx = hud2dCtx;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const tSec = now * 0.001;
+      const energy = getAudioEnergy();
+      const sync = sampleLipSync(now);
+
+      if (sync.viseme !== activeViseme) {
+        activeViseme = sync.viseme;
+        visemeReadout.textContent = `viseme: ${activeViseme}`;
+      }
+      if (sync.word !== hud2dLastWord) {
+        hud2dLastWord = sync.word;
+        if (appState === 'speaking') updateSubtitle(sync.word);
+      }
+
+      drawWave(tSec, energy);
+
+      // Update blinking
+      if (hud2dBlinkPhase === 0 && now >= hud2dNextBlink) hud2dBlinkPhase = 1;
+      if (hud2dBlinkPhase === 1) {
+        hud2dBlink += 0.23;
+        if (hud2dBlink >= 1) { hud2dBlink = 1; hud2dBlinkPhase = 2; }
+      } else if (hud2dBlinkPhase === 2) {
+        hud2dBlink -= 0.16;
+        if (hud2dBlink <= 0) {
+          hud2dBlink = 0;
+          hud2dBlinkPhase = 0;
+          hud2dNextBlink = now + 2200 + Math.random() * 2800;
+        }
+      }
+
+      // Smooth viseme interpolation
+      const tgt = VISEME_2D[sync.viseme] || VISEME_2D.sil;
+      const lerp = appState === 'speaking' ? 0.36 : 0.14;
+      hud2dMouth.open += (tgt.open * (appState === 'speaking' ? 0.78 + energy * 0.42 : 1) - hud2dMouth.open) * lerp;
+      hud2dMouth.width += (tgt.width - hud2dMouth.width) * lerp;
+      hud2dMouth.round += (tgt.round - hud2dMouth.round) * lerp;
+      hud2dMouth.teeth += (tgt.teeth - hud2dMouth.teeth) * lerp;
+      hud2dMouth.lipPress += (tgt.lipPress - hud2dMouth.lipPress) * lerp;
+
+      const cx = w * 0.5;
+      const cy = h * 0.47;
+      const baseR = Math.min(w, h) * 0.34;
+      const rInner = Math.max(82, Math.min(156, baseR * 0.78));
+      const rMid = rInner + 16;
+      const rOuter = rInner + 34;
+      const acc = STATE_COLORS[appState] || '#38bdf8';
+
+      // Ambient holographic glow
+      const glow = ctx.createRadialGradient(cx, cy, rInner * 0.2, cx, cy, rOuter + 50);
+      glow.addColorStop(0, acc + '33');
+      glow.addColorStop(0.55, acc + '12');
+      glow.addColorStop(1, 'transparent');
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(cx, cy, rOuter + 50, 0, Math.PI * 2); ctx.fill();
+
+      // Radial 64-bar audio equalizer
+      const bars = 64;
+      for (let i = 0; i < bars; i++) {
+        const ang = (i / bars) * Math.PI * 2 + tSec * 0.10;
+        const wave = Math.abs(Math.sin(tSec * 4.8 + i * 0.42) * Math.cos(tSec * 2.0 - i * 0.30));
+        const len = appState === 'speaking' ? 4 + wave * (10 + energy * 24)
+          : appState === 'listening' ? 4 + wave * 14
+          : appState === 'thinking' ? 3 + Math.pow(Math.max(0, Math.sin(tSec * 4 - i * 0.3)), 3) * 18
+          : 2.5 + wave * 3.5;
+        ctx.strokeStyle = acc + (appState === 'standby' ? '55' : 'BB');
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * rOuter, cy + Math.sin(ang) * rOuter);
+        ctx.lineTo(cx + Math.cos(ang) * (rOuter + len), cy + Math.sin(ang) * (rOuter + len));
+        ctx.stroke();
+      }
+
+      // Rotating segmented Jarvis rings
+      const speed = appState === 'thinking' ? 1.8 : appState === 'speaking' ? 0.55 : 0.22;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(tSec * speed);
+      ctx.strokeStyle = acc + '99';
+      ctx.lineWidth = 2.0;
+      for (let s = 0; s < 3; s++) {
+        const a0 = s * (Math.PI * 2 / 3) + 0.18;
+        ctx.beginPath(); ctx.arc(0, 0, rMid, a0, a0 + 1.15); ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-tSec * speed * 0.7);
+      ctx.strokeStyle = acc + '44';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 7]);
+      ctx.beginPath(); ctx.arc(0, 0, rMid - 8, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Portrait circular viewport
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, rInner, 0, Math.PI * 2);
+      ctx.clip();
+
+      const innerBg = ctx.createRadialGradient(cx, cy - rInner * 0.25, 10, cx, cy, rInner * 1.1);
+      innerBg.addColorStop(0, acc + '26');
+      innerBg.addColorStop(1, '#091121');
+      ctx.fillStyle = innerBg;
+      ctx.fillRect(cx - rInner, cy - rInner, rInner * 2, rInner * 2);
+
+      if (customPortraitImg) {
+        drawUploadedPhotoPortrait(ctx, cx, cy, rInner, tSec, hud2dBlink);
+      } else {
+        drawBuiltinIndonesianPortrait(ctx, cx, cy, rInner, tSec, hud2dBlink, acc);
+      }
+
+      // Subtle holographic scanlines
+      ctx.fillStyle = acc + '0C';
+      for (let y = cy - rInner; y < cy + rInner; y += 5) {
+        ctx.fillRect(cx - rInner, y, rInner * 2, 1);
+      }
+      ctx.restore();
+
+      // Crisp glowing rim
+      ctx.strokeStyle = acc + 'CC';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, rInner, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    async function uploadPortraitFile(file) {
+      if (!file) return;
+      const low = file.name.toLowerCase();
+      if (!/\.(png|jpe?g|webp)$/.test(low)) {
+        appendMessage('andy', 'File foto harus berformat PNG, JPG, atau WEBP.');
+        return;
+      }
+      const fd = new FormData();
+      fd.append('portrait', file, file.name);
+      try {
+        showHudToast(`Mengunggah ${file.name}…`, 2500);
+        const resp = await fetch('/api/portrait/upload', { method: 'POST', body: fd });
+        const data = await resp.json();
+        if (!resp.ok || data.error) {
+          appendMessage('andy', `Gagal mengunggah foto: ${data.error || resp.statusText}`);
+          return;
+        }
+        applyStatus(data);
+        setViewMode('2d');
+        const lmInfo = data.portrait_landmarks ? ' (wajah terdeteksi otomatis via YuNet)' : '';
+        appendMessage('andy', `Foto 2D HUD diperbarui: ${file.name}${lmInfo}.`);
+        showHudToast('Foto HUD diperbarui, Ka.', 2000);
+      } catch (err) {
+        appendMessage('andy', `Gagal mengunggah foto: ${err.message || err}`);
+      }
+    }
+
     function applyStatus(st) {
       if (!st) return;
       modeSel.value = st.mode || 'auto';
       langSel.value = st.lang || 'id';
       ttsSel.value = st.tts_backend || 'auto';
+      customPortraitExists = Boolean(st.portrait_exists);
+      portraitLandmarks = st.portrait_landmarks || null;
+      loadCustomPortraitImage();
+      syncViewButtons();
       engineReadout.textContent = `${st.local_model || 'ollama'} + ${st.cloud_model || 'classai'} · ${st.stt_backend || 'stt'}`;
       if (bootMeta) {
         const av = st.avatar_exists ? `${st.avatar_name} (${st.avatar_size_mb} MB)` : 'avatar belum terunduh';
-        bootMeta.textContent = `Ollama: ${st.ollama_online ? 'ONLINE' : 'OFFLINE'} · Avatar: ${av}`;
+        const pt = st.portrait_exists ? st.portrait_name : 'ilustrasi Indonesia bawaan';
+        bootMeta.textContent = `Ollama: ${st.ollama_online ? 'ONLINE' : 'OFFLINE'} · 3D: ${av} · 2D: ${pt}`;
       }
     }
 
@@ -1360,6 +1942,30 @@
         stopAll();
       }
     });
+    viewBtns.forEach((btn) => {
+      btn.addEventListener('click', () => setViewMode(btn.dataset.view || '3d'));
+    });
+    portraitBtn.addEventListener('click', () => portraitFile.click());
+    portraitFile.addEventListener('change', async () => {
+      const file = portraitFile.files && portraitFile.files[0];
+      portraitFile.value = '';
+      await uploadPortraitFile(file);
+    });
+    photoMouthBtn.addEventListener('click', () => {
+      showPhotoMouth = !showPhotoMouth;
+      photoMouthBtn.textContent = showPhotoMouth ? 'Mulut: ON' : 'Mulut: OFF';
+      photoMouthBtn.classList.toggle('active', !showPhotoMouth);
+    });
+    portraitResetBtn.addEventListener('click', async () => {
+      try {
+        const resp = await fetch('/api/portrait', { method: 'DELETE' });
+        const data = await resp.json();
+        applyStatus(data);
+        showHudToast('Kembali ke ilustrasi Indonesia bawaan.', 2000);
+      } catch (err) {
+        appendMessage('andy', `Gagal mereset foto: ${err.message || err}`);
+      }
+    });
     avatarBtn.addEventListener('click', () => avatarFile.click());
     avatarFile.addEventListener('change', async () => {
       const file = avatarFile.files && avatarFile.files[0];
@@ -1378,7 +1984,16 @@
         e.preventDefault();
         stageWrap.style.outline = '';
         const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-        if (file) await uploadAvatarFile(file);
+        if (!file) return;
+        const low = file.name.toLowerCase();
+        if (/\.(png|jpe?g|webp)$/.test(low)) {
+          await uploadPortraitFile(file);
+        } else if (low.endsWith('.glb')) {
+          setViewMode('3d');
+          await uploadAvatarFile(file);
+        } else {
+          appendMessage('andy', 'Seret file .glb (3D Avatar) atau .png/.jpg/.webp (2D HUD Foto).');
+        }
       });
     }
     muteBtn.addEventListener('click', () => {
@@ -1427,6 +2042,8 @@
                   appendMessage('andy', `Gagal memuat ulang avatar: ${err.message || err}`);
                 });
               }
+            } else if (msg.type === 'portrait_updated') {
+              fetch('/api/status').then((r) => r.json()).then(applyStatus).catch(() => {});
             } else if (msg.type === 'shutdown') {
               statusPill.textContent = 'OFFLINE';
               loadBanner.classList.remove('hidden');
@@ -1439,9 +2056,18 @@
     }
 
     // Boot
-    fetch('/api/status').then((r) => r.json()).then(applyStatus).catch(() => {});
+    syncViewButtons();
+    requestAnimationFrame(drawHud2D);
+    fetch('/api/status')
+      .then((r) => r.json())
+      .then((st) => {
+        if (!urlViewParam && !localStorage.getItem('andy_ui_view') && st.default_view) {
+          activeView = st.default_view === '2d' ? '2d' : '3d';
+        }
+        applyStatus(st);
+      })
+      .catch(() => {});
     connectWs();
-    initThree();
   </script>
 </body>
 </html>
