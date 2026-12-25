@@ -64,6 +64,7 @@ def test_avatar_server_routes_and_audio_cache(tmp_path: Path):
             assert r_idx.status == 200
             html = await r_idx.text()
             assert "ANDY" in html and "GLTFLoader" in html
+            assert 'id="stopBtn"' in html and "/api/avatar/upload" in html
 
             r_glb = await client.get("/avatar/model.glb")
             assert r_glb.status == 200
@@ -118,5 +119,44 @@ def test_avatar_server_missing_glb_returns_404(tmp_path: Path):
         async with TestClient(TestServer(server.build_app())) as client:
             r = await client.get("/avatar/model.glb")
             assert r.status == 404
+
+    asyncio.run(_run())
+
+
+def test_avatar_upload_validates_and_replaces_glb(tmp_path: Path):
+    from aiohttp import FormData
+
+    router = HybridRouter(
+        local_model="qwen2.5:3b",
+        cloud_model="claude-sonnet-5.5",
+        routing_mode="auto",
+        ollama_health_fn=lambda: False,
+        classai_health_fn=lambda: False,
+    )
+    server = AndyAvatarServer(
+        avatar_path=tmp_path / "custom.glb",
+        router=router,
+        memory_store=AndyMemoryStore(base_dir=tmp_path),
+        ollama_health_fn=lambda: False,
+    )
+
+    async def _run():
+        async with TestClient(TestServer(server.build_app())) as client:
+            bad = FormData()
+            bad.add_field("avatar", b"NOT_A_GLB_FILE", filename="bad.txt", content_type="text/plain")
+            r_bad = await client.post("/api/avatar/upload", data=bad)
+            assert r_bad.status == 400
+
+            good_bytes = b"glTF" + b"\x02\x00\x00\x00" + b"INDONESIAN_AVATAR_BYTES"
+            good = FormData()
+            good.add_field("avatar", good_bytes, filename="indo.glb", content_type="model/gltf-binary")
+            r_ok = await client.post("/api/avatar/upload", data=good)
+            assert r_ok.status == 200
+            st = await r_ok.json()
+            assert st["avatar_exists"] is True
+
+            r_get = await client.get("/avatar/model.glb")
+            assert r_get.status == 200
+            assert await r_get.read() == good_bytes
 
     asyncio.run(_run())

@@ -166,6 +166,13 @@
     }
     .hud-btn:hover { color: var(--text); border-color: rgba(56, 189, 248, 0.45); }
     .hud-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+    .hud-btn.stop-btn { color: #fca5a5; border-color: rgba(239, 68, 68, 0.38); }
+    .hud-btn.stop-btn.armed {
+      color: #fee2e2;
+      background: rgba(239, 68, 68, 0.25);
+      border-color: var(--danger);
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.35);
+    }
     #loadBanner {
       position: absolute;
       inset: 0;
@@ -385,7 +392,10 @@
         <div class="wave-bar-row">
           <canvas id="waveCanvas" width="360" height="34"></canvas>
           <div class="stage-actions">
+            <button id="stopBtn" class="hud-btn stop-btn" type="button" title="Hentikan suara, mic, atau permintaan aktif (Esc)">⏹ Stop</button>
             <button id="muteBtn" class="hud-btn" type="button">Suara: ON</button>
+            <button id="avatarBtn" class="hud-btn" type="button" title="Ganti model avatar 3D (.glb)">Ganti Avatar</button>
+            <input id="avatarFile" type="file" accept=".glb" style="display:none;" />
             <button id="resetCamBtn" class="hud-btn" type="button">Reset Kamera</button>
           </div>
         </div>
@@ -464,7 +474,10 @@
     const chatInput = document.getElementById('chatInput');
     const sendBtn = document.getElementById('sendBtn');
     const micBtn = document.getElementById('micBtn');
+    const stopBtn = document.getElementById('stopBtn');
     const muteBtn = document.getElementById('muteBtn');
+    const avatarBtn = document.getElementById('avatarBtn');
+    const avatarFile = document.getElementById('avatarFile');
     const resetCamBtn = document.getElementById('resetCamBtn');
     const clearBtn = document.getElementById('clearBtn');
     const modeSel = document.getElementById('modeSel');
@@ -496,6 +509,8 @@
     let activeViseme = 'sil';
     let synthFallbackStart = 0;
     let synthFallbackPlaying = false;
+    let activeFetchCtrl = null;
+    let cancelMicFlag = false;
 
     // Web Audio API analyser for real-time waveform & envelope
     let audioCtx = null;
@@ -536,6 +551,7 @@
       brandDot.style.boxShadow = `0 0 12px ${c}`;
       if (rimLightRef) rimLightRef.color.set(c);
       if (ringMatRef) ringMatRef.color.set(c);
+      if (stopBtn) stopBtn.classList.toggle('armed', next !== 'standby');
     }
 
     function escapeHtml(s) {
@@ -604,6 +620,13 @@
     let headBone = null;
     let neckBone = null;
     let spineBone = null;
+    let headBaseRot = null;
+    let neckBaseRot = null;
+    let spineBaseRot = null;
+    let sceneRef = null;
+    let currentAvatarRoot = null;
+    let gltfLoaderRef = null;
+    let threeRef = null;
     const morphMeshes = []; // [{ mesh, dict }]
     let currentWeights = {};
     let cameraRef = null;
@@ -733,6 +756,7 @@
         const THREE = await import('three');
         const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
         const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+        threeRef = THREE;
 
         const renderer = new THREE.WebGLRenderer({ canvas: stageCanvas, antialias: true, alpha: true });
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -741,6 +765,7 @@
         renderer.toneMappingExposure = 1.12;
 
         const scene = new THREE.Scene();
+        sceneRef = scene;
         const camera = new THREE.PerspectiveCamera(28, 1, 0.05, 50);
         cameraRef = camera;
 
@@ -796,54 +821,13 @@
         window.addEventListener('resize', resize);
         resize();
 
-        const loader = new GLTFLoader();
+        gltfLoaderRef = new GLTFLoader();
         loadText.textContent = 'Memuat model 3D andy.glb…';
-        const gltf = await loader.loadAsync('/avatar/model.glb');
-        const root = gltf.scene;
-        scene.add(root);
-
-        root.traverse((obj) => {
-          if (obj.isBone || obj.type === 'Object3D') {
-            if (obj.name === 'Head') headBone = obj;
-            else if (obj.name === 'Neck') neckBone = obj;
-            else if (obj.name === 'Spine1' || obj.name === 'Spine') {
-              if (!spineBone) spineBone = obj;
-            }
-          }
-          if (obj.isMesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
-            morphMeshes.push({ mesh: obj, dict: obj.morphTargetDictionary });
-            obj.frustumCulled = false;
-          }
-        });
-
-        // Auto-frame camera directly on Head / upper chest
-        root.updateMatrixWorld(true);
-        let focusY = 1.56;
-        if (headBone) {
-          const hp = new THREE.Vector3();
-          headBone.getWorldPosition(hp);
-          focusY = hp.y - 0.03;
-          ringMesh.position.y = Math.max(0.01, hp.y - 0.52);
-        } else {
-          const box = new THREE.Box3().setFromObject(root);
-          const size = new THREE.Vector3();
-          box.getSize(size);
-          focusY = box.min.y + size.y * 0.85;
-          ringMesh.position.y = box.min.y + size.y * 0.55;
-        }
-
-        defaultTarget = new THREE.Vector3(0, focusY, 0);
-        defaultCamPos = new THREE.Vector3(0, focusY + 0.04, 0.92);
-        camera.position.copy(defaultCamPos);
-        controls.target.copy(defaultTarget);
-        controls.update();
+        await loadAvatarModel('/avatar/model.glb');
 
         loadBanner.classList.add('hidden');
 
         // Animate at 60fps
-        const headBaseRot = headBone ? headBone.rotation.clone() : null;
-        const neckBaseRot = neckBone ? neckBone.rotation.clone() : null;
-        const spineBaseRot = spineBone ? spineBone.rotation.clone() : null;
         const smooth = {};
         ALL_VISEMES.forEach((v) => { smooth[v] = 0; });
         smooth.jawOpen = 0;
@@ -993,17 +977,123 @@
       }, 1500);
     });
 
+    async function loadAvatarModel(url) {
+      if (!gltfLoaderRef || !sceneRef || !threeRef || !cameraRef || !controlsRef) return;
+      loadBanner.classList.remove('hidden');
+      loadText.textContent = 'Memuat model 3D…';
+      try {
+        const gltf = await gltfLoaderRef.loadAsync(url);
+        if (currentAvatarRoot) {
+          sceneRef.remove(currentAvatarRoot);
+          currentAvatarRoot.traverse((obj) => {
+            if (obj.isMesh) {
+              if (obj.geometry) obj.geometry.dispose();
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              mats.forEach((m) => m && m.dispose && m.dispose());
+            }
+          });
+        }
+        morphMeshes.length = 0;
+        headBone = null;
+        neckBone = null;
+        spineBone = null;
+        headBaseRot = null;
+        neckBaseRot = null;
+        spineBaseRot = null;
+
+        const root = gltf.scene;
+        currentAvatarRoot = root;
+        sceneRef.add(root);
+
+        root.traverse((obj) => {
+          if (obj.isBone || obj.type === 'Object3D') {
+            if (obj.name === 'Head') headBone = obj;
+            else if (obj.name === 'Neck') neckBone = obj;
+            else if (obj.name === 'Spine1' || obj.name === 'Spine') {
+              if (!spineBone) spineBone = obj;
+            }
+          }
+          if (obj.isMesh && obj.morphTargetDictionary && obj.morphTargetInfluences) {
+            morphMeshes.push({ mesh: obj, dict: obj.morphTargetDictionary });
+            obj.frustumCulled = false;
+          }
+        });
+
+        headBaseRot = headBone ? headBone.rotation.clone() : null;
+        neckBaseRot = neckBone ? neckBone.rotation.clone() : null;
+        spineBaseRot = spineBone ? spineBone.rotation.clone() : null;
+
+        root.updateMatrixWorld(true);
+        let focusY = 1.56;
+        if (headBone) {
+          const hp = new threeRef.Vector3();
+          headBone.getWorldPosition(hp);
+          focusY = hp.y - 0.03;
+          if (ringMeshRef) ringMeshRef.position.y = Math.max(0.01, hp.y - 0.52);
+        } else {
+          const box = new threeRef.Box3().setFromObject(root);
+          const size = new threeRef.Vector3();
+          box.getSize(size);
+          focusY = box.min.y + size.y * 0.85;
+          if (ringMeshRef) ringMeshRef.position.y = box.min.y + size.y * 0.55;
+        }
+
+        defaultTarget = new threeRef.Vector3(0, focusY, 0);
+        defaultCamPos = new threeRef.Vector3(0, focusY + 0.04, 0.92);
+        cameraRef.position.copy(defaultCamPos);
+        controlsRef.target.copy(defaultTarget);
+        controlsRef.update();
+      } finally {
+        loadBanner.classList.add('hidden');
+      }
+    }
+
+    function stopAll() {
+      if (isRecording && mediaRecorder) {
+        cancelMicFlag = true;
+        try { mediaRecorder.stop(); } catch (_) {}
+        isRecording = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️';
+      }
+      if (activeFetchCtrl) {
+        try { activeFetchCtrl.abort(); } catch (_) {}
+        activeFetchCtrl = null;
+      }
+      try {
+        audioEl.pause();
+        audioEl.currentTime = 0;
+        audioEl.removeAttribute('src');
+        audioEl.load();
+      } catch (_) {}
+      activeVisemes = [];
+      activeWordTimings = [];
+      activeReplyText = '';
+      synthFallbackPlaying = false;
+      activeViseme = 'sil';
+      visemeReadout.textContent = 'viseme: sil';
+      subtitleBox.classList.remove('visible');
+      sendBtn.disabled = false;
+      setState('standby');
+    }
+
     async function sendChat(text) {
       const clean = (text || '').trim();
       if (!clean) return;
+      if (activeFetchCtrl) {
+        try { activeFetchCtrl.abort(); } catch (_) {}
+      }
       appendMessage('user', clean);
       sendBtn.disabled = true;
       setState('thinking');
+      const ctrl = new AbortController();
+      activeFetchCtrl = ctrl;
       try {
         const resp = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: clean, speak: !muted }),
+          signal: ctrl.signal,
         });
         const data = await resp.json();
         if (!resp.ok || data.error) {
@@ -1019,9 +1109,15 @@
         appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || []);
         await playSpeechResponse(data);
       } catch (err) {
-        appendMessage('andy', `Gagal menghubungi server lokal: ${err}`);
-        setState('standby');
+        if (err && err.name === 'AbortError') {
+          appendMessage('andy', 'Dihentikan, Ka.');
+          setState('standby');
+        } else {
+          appendMessage('andy', `Gagal menghubungi server lokal: ${err}`);
+          setState('standby');
+        }
       } finally {
+        if (activeFetchCtrl === ctrl) activeFetchCtrl = null;
         sendBtn.disabled = false;
       }
     }
@@ -1055,6 +1151,11 @@
         mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recChunks.push(e.data); };
         mediaRecorder.onstop = async () => {
           stream.getTracks().forEach((t) => t.stop());
+          if (cancelMicFlag) {
+            cancelMicFlag = false;
+            setState('standby');
+            return;
+          }
           const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
           if (blob.size < 400) {
             setState('standby');
@@ -1064,8 +1165,10 @@
           const fd = new FormData();
           fd.append('audio', blob, 'voice.webm');
           fd.append('speak', muted ? 'false' : 'true');
+          const ctrl = new AbortController();
+          activeFetchCtrl = ctrl;
           try {
-            const resp = await fetch('/api/voice', { method: 'POST', body: fd });
+            const resp = await fetch('/api/voice', { method: 'POST', body: fd, signal: ctrl.signal });
             const data = await resp.json();
             if (!resp.ok || data.error) {
               appendMessage('andy', `Gagal transkripsi: ${data.error || resp.statusText}`);
@@ -1082,8 +1185,14 @@
             appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || []);
             await playSpeechResponse(data);
           } catch (err) {
-            appendMessage('andy', `Gagal kirim suara: ${err}`);
+            if (err && err.name === 'AbortError') {
+              appendMessage('andy', 'Dihentikan, Ka.');
+            } else {
+              appendMessage('andy', `Gagal kirim suara: ${err}`);
+            }
             setState('standby');
+          } finally {
+            if (activeFetchCtrl === ctrl) activeFetchCtrl = null;
           }
         };
         mediaRecorder.start();
@@ -1130,6 +1239,41 @@
       sendChat(val);
     });
     micBtn.addEventListener('click', toggleMic);
+    stopBtn.addEventListener('click', stopAll);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && (appState !== 'standby' || isRecording || activeFetchCtrl)) {
+        stopAll();
+      }
+    });
+    avatarBtn.addEventListener('click', () => avatarFile.click());
+    avatarFile.addEventListener('change', async () => {
+      const file = avatarFile.files && avatarFile.files[0];
+      avatarFile.value = '';
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.glb')) {
+        appendMessage('andy', 'File harus berformat .glb (ARKit + Oculus visemes).');
+        return;
+      }
+      const fd = new FormData();
+      fd.append('avatar', file, file.name);
+      try {
+        loadBanner.classList.remove('hidden');
+        loadText.textContent = `Mengunggah ${file.name}…`;
+        const resp = await fetch('/api/avatar/upload', { method: 'POST', body: fd });
+        const data = await resp.json();
+        if (!resp.ok || data.error) {
+          appendMessage('andy', `Gagal mengganti avatar: ${data.error || resp.statusText}`);
+          loadBanner.classList.add('hidden');
+          return;
+        }
+        applyStatus(data);
+        await loadAvatarModel('/avatar/model.glb?v=' + Date.now());
+        appendMessage('andy', `Avatar 3D diperbarui: ${file.name} (${data.avatar_size_mb} MB).`);
+      } catch (err) {
+        loadBanner.classList.add('hidden');
+        appendMessage('andy', `Gagal mengunggah avatar: ${err}`);
+      }
+    });
     muteBtn.addEventListener('click', () => {
       muted = !muted;
       muteBtn.textContent = muted ? 'Suara: OFF' : 'Suara: ON';
@@ -1170,6 +1314,8 @@
               setState(msg.state);
             } else if (msg.type === 'status') {
               applyStatus(msg);
+            } else if (msg.type === 'avatar_updated') {
+              loadAvatarModel('/avatar/model.glb?v=' + Date.now()).catch(() => {});
             }
           } catch (_) {}
         };

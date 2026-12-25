@@ -488,9 +488,36 @@ class AndyAvatarServer:
             self.avatar_path,
             headers={
                 "Content-Type": "model/gltf-binary",
-                "Cache-Control": "public, max-age=3600",
+                "Cache-Control": "no-cache",
             },
         )
+
+    async def _handle_avatar_upload(self, request: web.Request) -> web.Response:
+        data = b""
+        if request.content_type.startswith("multipart/"):
+            reader = await request.multipart()
+            while True:
+                part = await reader.next()
+                if part is None:
+                    break
+                if part.name in ("avatar", "file"):
+                    data = await part.read(decode=False)
+                    break
+        else:
+            data = await request.read()
+
+        if not data or len(data) < 12 or data[:4] != b"glTF":
+            return web.json_response(
+                {"error": "File tidak valid. Pastikan formatnya adalah .glb (binary glTF v2)."},
+                status=400,
+            )
+
+        self.avatar_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.avatar_path.with_suffix(".glb.tmp")
+        tmp.write_bytes(data)
+        tmp.replace(self.avatar_path)
+        await self._broadcast({"type": "avatar_updated", "ts": time.time()})
+        return web.json_response(self._status_payload())
 
     async def _handle_status(self, _request: web.Request) -> web.Response:
         return web.json_response(self._status_payload())
@@ -641,9 +668,10 @@ class AndyAvatarServer:
         return ws
 
     def build_app(self) -> web.Application:
-        app = web.Application(client_max_size=25 * 1024 * 1024)
+        app = web.Application(client_max_size=80 * 1024 * 1024)
         app.router.add_get("/", self._handle_index)
         app.router.add_get("/avatar/model.glb", self._handle_avatar_glb)
+        app.router.add_post("/api/avatar/upload", self._handle_avatar_upload)
         app.router.add_get("/api/status", self._handle_status)
         app.router.add_post("/api/settings", self._handle_settings)
         app.router.add_post("/api/chat", self._handle_chat)
