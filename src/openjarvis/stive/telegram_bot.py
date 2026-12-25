@@ -47,6 +47,32 @@ def telegram_dependency_status() -> dict[str, bool]:
     }
 
 
+def convert_audio_to_ogg_opus(src_path: Path, dst_path: Path) -> bool:
+    """Transcode *src_path* (MP3/WAV) into mono 48 kHz OGG/Opus for Telegram voice notes."""
+    try:
+        import av
+
+        with av.open(str(src_path), mode="r") as inp, av.open(str(dst_path), mode="w", format="ogg") as out:
+            in_stream = next((s for s in inp.streams if s.type == "audio"), None)
+            if in_stream is None:
+                return False
+            out_stream = out.add_stream("libopus", rate=48000, layout="mono")
+            out_stream.bit_rate = 32000
+            resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=48000)
+            for frame in inp.decode(in_stream):
+                for resampled in resampler.resample(frame):
+                    for pkt in out_stream.encode(resampled):
+                        out.mux(pkt)
+            for flushed in resampler.resample(None):
+                for pkt in out_stream.encode(flushed):
+                    out.mux(pkt)
+            for pkt in out_stream.encode(None):
+                out.mux(pkt)
+        return dst_path.is_file() and dst_path.stat().st_size > 0
+    except Exception:
+        return False
+
+
 def parse_allowed_user_ids(raw: str | None = None) -> frozenset[int]:
     """Parse comma/space-separated numeric Telegram user IDs."""
     source = raw if raw is not None else os.environ.get("TELEGRAM_ALLOWED_USER_IDS", "")
@@ -491,8 +517,10 @@ class AndyTelegramBridge:
             want_audio = sess.voice_reply == "always" or (sess.voice_reply == "auto" and from_voice)
             if want_audio and update.message:
                 await context.bot.send_chat_action(chat_id=chat_id, action=ChatAction.RECORD_VOICE)
-                with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
-                    mp3_path = Path(tf.name)
+                with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf_mp3:
+                    mp3_path = Path(tf_mp3.name)
+                with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as tf_ogg:
+                    ogg_out = Path(tf_ogg.name)
                 try:
                     built = await asyncio.to_thread(
                         self.synthesize_reply_audio,
@@ -501,10 +529,21 @@ class AndyTelegramBridge:
                         out_path=mp3_path,
                     )
                     if built is not None:
-                        with built.open("rb") as audio_fp:
-                            await update.message.reply_audio(audio=audio_fp, title="ANDY")
+                        is_ogg = await asyncio.to_thread(convert_audio_to_ogg_opus, built, ogg_out)
+                        if is_ogg:
+                            with ogg_out.open("rb") as voice_fp:
+                                await update.message.reply_voice(voice=voice_fp, filename="ANDY.ogg")
+                        else:
+                            with built.open("rb") as audio_fp:
+                                await update.message.reply_audio(
+                                    audio=audio_fp,
+                                    filename="ANDY.mp3",
+                                    title="ANDY",
+                                    performer="ANDY",
+                                )
                 finally:
                     mp3_path.unlink(missing_ok=True)
+                    ogg_out.unlink(missing_ok=True)
 
         async def _on_text_or_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if not update.message or not update.message.text:
@@ -585,6 +624,7 @@ __all__ = [
     "AndyTelegramBridge",
     "TelegramAuthGuard",
     "TelegramChatSession",
+    "convert_audio_to_ogg_opus",
     "parse_allowed_user_ids",
     "split_telegram_message",
     "telegram_dependency_status",

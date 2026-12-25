@@ -205,3 +205,26 @@ def test_telegram_bridge_commands_memory_and_llm(tmp_path: Path):
     # LLM turn uses updated session settings
     ans_llm, _ = bridge.process_text(1, "hello from phone")
     assert ans_llm == "Mock[classai]: hello from phone"
+
+
+def test_convert_audio_to_ogg_opus(tmp_path: Path):
+    import math
+    import struct
+    import wave
+    from openjarvis.stive.telegram_bot import convert_audio_to_ogg_opus
+
+    wav_path = tmp_path / "sample.wav"
+    ogg_path = tmp_path / "sample.ogg"
+    sr = 16000
+    n_samples = int(sr * 0.3)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        frames = [int(12000 * math.sin(2 * math.pi * 440 * i / sr)) for i in range(n_samples)]
+        wf.writeframes(struct.pack("<" + "h" * n_samples, *frames))
+
+    assert convert_audio_to_ogg_opus(wav_path, ogg_path) is True
+    data = ogg_path.read_bytes()
+    assert data.startswith(b"OggS")
+    assert len(data) > 100
