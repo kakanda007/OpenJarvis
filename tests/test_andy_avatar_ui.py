@@ -257,3 +257,56 @@ def test_validate_image_bytes_and_portrait_upload_lifecycle(tmp_path: Path):
             assert r_404.status == 404
 
     asyncio.run(_run())
+
+
+def test_repack_glb_images_preserves_structure_and_alignment(tmp_path: Path):
+    import json
+    import struct
+    from openjarvis.stive.avatar_ui import repack_glb_images
+
+    chunk0 = b"KEEP_ME"  # 7 bytes (unaligned)
+    chunk1 = b"OLD_IMG"  # 7 bytes
+    bin_raw = chunk0 + b"\x00" + chunk1 + b"\x00"
+    gltf = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(bin_raw)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(chunk0)},
+            {"buffer": 0, "byteOffset": 8, "byteLength": len(chunk1)},
+        ],
+        "images": [
+            {"name": "static_tex", "bufferView": 0, "mimeType": "image/jpeg"},
+            {"name": "shirt_tex", "bufferView": 1, "mimeType": "image/jpeg"},
+        ],
+    }
+    jbytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    jbytes += b" " * ((4 - (len(jbytes) % 4)) % 4)
+    total = 12 + 8 + len(jbytes) + 8 + len(bin_raw)
+    src = tmp_path / "src.glb"
+    src.write_bytes(
+        struct.pack("<4sII", b"glTF", 2, total)
+        + struct.pack("<I4s", len(jbytes), b"JSON")
+        + jbytes
+        + struct.pack("<I4s", len(bin_raw), b"BIN\x00")
+        + bin_raw
+    )
+
+    replacement = b"NEW_BATIK_JPEG_BYTES_LONGER_PAYLOAD"
+    out = tmp_path / "out.glb"
+    counts = repack_glb_images(src, out, {"shirt_tex": replacement})
+    assert counts == {"shirt_tex": len(replacement)}
+
+    raw = out.read_bytes()
+    magic, ver, declared = struct.unpack_from("<4sII", raw, 0)
+    assert magic == b"glTF" and ver == 2 and declared == len(raw)
+    jlen, jtype = struct.unpack_from("<I4s", raw, 12)
+    assert jtype == b"JSON"
+    new_gltf = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
+    boff = 20 + jlen
+    blen, btype = struct.unpack_from("<I4s", raw, boff)
+    assert btype == b"BIN\x00" and blen % 4 == 0
+    blob = raw[boff + 8 : boff + 8 + blen]
+    bv0, bv1 = new_gltf["bufferViews"]
+    assert bv0["byteOffset"] % 4 == 0 and bv1["byteOffset"] % 4 == 0
+    assert blob[bv0["byteOffset"] : bv0["byteOffset"] + bv0["byteLength"]] == chunk0
+    assert blob[bv1["byteOffset"] : bv1["byteOffset"] + bv1["byteLength"]] == replacement

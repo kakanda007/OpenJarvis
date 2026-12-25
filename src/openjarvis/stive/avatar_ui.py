@@ -12,6 +12,7 @@ import json
 import os
 import re
 import signal
+import struct
 import tempfile
 import time
 import uuid
@@ -149,6 +150,255 @@ def detect_portrait_landmarks(image_path: Path) -> Optional[dict[str, Any]]:
         }
     except Exception:
         return None
+
+
+def repack_glb_images(src_glb: Path, out_glb: Path, replacements: dict[str, bytes]) -> dict[str, int]:
+    """Replace named embedded image buffers inside a glTF 2.0 ``.glb`` cleanly.
+
+    Preserves all meshes, skeletons, skins, and morph targets verbatim while
+    re-aligning every ``bufferView`` to a 4-byte boundary.
+    """
+    raw = Path(src_glb).read_bytes()
+    if len(raw) < 20 or raw[:4] != b"glTF":
+        raise ValueError("File sumber bukan GLB valid.")
+    _magic, version, _total_len = struct.unpack_from("<4sII", raw, 0)
+    json_len, json_type = struct.unpack_from("<I4s", raw, 12)
+    if json_type != b"JSON":
+        raise ValueError("Chunk JSON GLB tidak ditemukan.")
+    gltf = json.loads(raw[20 : 20 + json_len].decode("utf-8"))
+    bin_header_off = 20 + json_len
+    bin_len, bin_type = struct.unpack_from("<I4s", raw, bin_header_off)
+    if bin_type != b"BIN\x00":
+        raise ValueError("Chunk BIN GLB tidak ditemukan.")
+    old_bin = raw[bin_header_off + 8 : bin_header_off + 8 + bin_len]
+
+    bvs = gltf.get("bufferViews", [])
+    bv_replace: dict[int, bytes] = {}
+    replaced_counts: dict[str, int] = {}
+    for img in gltf.get("images", []):
+        name = str(img.get("name") or "")
+        bv_idx = img.get("bufferView")
+        if name in replacements and bv_idx is not None and 0 <= bv_idx < len(bvs):
+            bv_replace[int(bv_idx)] = replacements[name]
+            replaced_counts[name] = len(replacements[name])
+
+    new_bin_parts: list[bytes] = []
+    cursor = 0
+    for idx, bv in enumerate(bvs):
+        old_off = int(bv.get("byteOffset", 0) or 0)
+        old_len = int(bv["byteLength"])
+        chunk = bv_replace[idx] if idx in bv_replace else old_bin[old_off : old_off + old_len]
+        pad = (4 - (cursor % 4)) % 4
+        if pad:
+            new_bin_parts.append(b"\x00" * pad)
+            cursor += pad
+        bv["byteOffset"] = cursor
+        bv["byteLength"] = len(chunk)
+        new_bin_parts.append(chunk)
+        cursor += len(chunk)
+
+    bin_pad = (4 - (cursor % 4)) % 4
+    if bin_pad:
+        new_bin_parts.append(b"\x00" * bin_pad)
+        cursor += bin_pad
+    new_bin = b"".join(new_bin_parts)
+    if gltf.get("buffers"):
+        gltf["buffers"][0]["byteLength"] = len(new_bin)
+
+    new_json = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    json_pad = (4 - (len(new_json) % 4)) % 4
+    if json_pad:
+        new_json += b" " * json_pad
+
+    total_len = 12 + 8 + len(new_json) + 8 + len(new_bin)
+    out_bytes = (
+        struct.pack("<4sII", b"glTF", version, total_len)
+        + struct.pack("<I4s", len(new_json), b"JSON")
+        + new_json
+        + struct.pack("<I4s", len(new_bin), b"BIN\x00")
+        + new_bin
+    )
+    out_path = Path(out_glb)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_path.with_suffix(".glb.tmp")
+    tmp.write_bytes(out_bytes)
+    tmp.replace(out_path)
+    return replaced_counts
+
+
+def _make_seamless_tile(patch_bgr: Any, tile_size: int = 384) -> Any:
+    import cv2
+    import numpy as np
+
+    resized = cv2.resize(patch_bgr, (tile_size // 2, tile_size // 2), interpolation=cv2.INTER_AREA)
+    top = np.hstack([resized, cv2.flip(resized, 1)])
+    bot = np.hstack([cv2.flip(resized, 0), cv2.flip(resized, -1)])
+    return np.vstack([top, bot])
+
+
+def _shift_skin_to_sawo_matang(img_bgr: Any, mask: Any | None = None) -> Any:
+    import cv2
+    import numpy as np
+
+    lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    L = lab[:, :, 0]
+    a = lab[:, :, 1]
+    b = lab[:, :, 2]
+    w = mask if mask is not None else np.ones_like(L, dtype=np.float32)
+    lab[:, :, 0] = np.clip(L - 28.0 * w, 0, 255)
+    lab[:, :, 1] = np.clip(a + 4.0 * w, 0, 255)
+    lab[:, :, 2] = np.clip(b + 18.0 * w, 0, 255)
+    return cv2.cvtColor(lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+
+def build_batik_indonesian_glb(
+    src_glb: Path,
+    batik_source_img: Path,
+    out_glb: Path,
+    *,
+    debug_dir: Path | None = None,
+) -> Path:
+    """Customize an AvatarSDK GLB with Indonesian features & Batik fabric from *batik_source_img*."""
+    import cv2
+    import numpy as np
+
+    raw = Path(src_glb).read_bytes()
+    jlen, _ = struct.unpack_from("<I4s", raw, 12)
+    gltf = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
+    bin_off = 20 + jlen
+    blen, _ = struct.unpack_from("<I4s", raw, bin_off)
+    blob = raw[bin_off + 8 : bin_off + 8 + blen]
+    bvs = gltf.get("bufferViews", [])
+
+    def _read_img_bgr(name: str) -> Any:
+        for im in gltf.get("images", []):
+            if im.get("name") == name:
+                bv = bvs[im["bufferView"]]
+                off = bv.get("byteOffset", 0)
+                buf = blob[off : off + bv["byteLength"]]
+                return cv2.imdecode(np.frombuffer(buf, np.uint8), cv2.IMREAD_COLOR)
+        raise KeyError(f"Texture '{name}' tidak ditemukan di {src_glb}")
+
+    # 1. Extract Batik fabric patch from torso of uploaded 2D Batik portrait
+    src_img = cv2.imread(str(batik_source_img))
+    if src_img is None:
+        raise ValueError(f"Gagal membaca gambar Batik: {batik_source_img}")
+    sh, sw = src_img.shape[:2]
+    # Crop pure Batik chest fabric off-center (avoids collar skin AND center button placket)
+    patch = src_img[int(sh * 0.77) : int(sh * 0.99), int(sw * 0.53) : int(sw * 0.76)]
+    tile = _make_seamless_tile(patch, tile_size=384)
+
+    orig_shirt = _read_img_bgr("longsleeve_Debed_Color_1K")
+    oh, ow = orig_shirt.shape[:2]
+    reps_y = (oh // tile.shape[0]) + 1
+    reps_x = (ow // tile.shape[1]) + 1
+    batik_full = np.tile(tile, (reps_y, reps_x, 1))[:oh, :ow].astype(np.float32)
+
+    # Erase MetaPerson text logo & neck label using heavy blur luminance for subtle fabric folds
+    shirt_gray = cv2.cvtColor(orig_shirt, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    shirt_blur = cv2.GaussianBlur(shirt_gray, (81, 81), 0)
+    median_luma = float(np.median(shirt_blur[int(oh * 0.55) : int(oh * 0.92), : int(ow * 0.75)]))
+    fold_mult = np.clip(shirt_blur / max(40.0, median_luma), 0.78, 1.15)
+    fold_mult[int(oh * 0.76) :, int(ow * 0.78) :] = 0.96
+    new_shirt = np.clip(batik_full * fold_mult[:, :, None], 0, 255).astype(np.uint8)
+
+    # 2. Head texture: sawo matang skin + jet-black hair/brows/neat stubble
+    head_bgr = _read_img_bgr("AvatarHeadMale_Color_1K")
+    hh, hw = head_bgr.shape[:2]
+    head_lab = cv2.cvtColor(head_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    hl = head_lab[:, :, 0]
+    yy, xx = np.mgrid[0:hh, 0:hw]
+    ny = yy / float(hh)
+    nx = xx / float(hw)
+
+    # Spatial hair & beard prior on AvatarSDK head UV layout
+    top_crown = np.clip((0.18 - ny) / 0.08, 0.0, 1.0)
+    side_hair = np.clip(((0.34 - nx) / 0.08), 0.0, 1.0) * np.clip((0.64 - ny) / 0.10, 0.0, 1.0)
+    side_hair_r = np.clip(((nx - 0.66) / 0.08), 0.0, 1.0) * np.clip((0.64 - ny) / 0.10, 0.0, 1.0)
+    beard_zone = (
+        np.clip((ny - 0.39) / 0.035, 0.0, 1.0)
+        * np.clip((0.68 - ny) / 0.05, 0.0, 1.0)
+        * np.clip((nx - 0.25) / 0.06, 0.0, 1.0)
+        * np.clip((0.75 - nx) / 0.06, 0.0, 1.0)
+    )
+    lip_protect = np.exp(-(((nx - 0.50) / 0.065) ** 2) - (((ny - 0.445) / 0.022) ** 2))
+    # Combine low luminance AND warm-auburn beard/hair chroma so no ginger tint remains
+    ha = head_lab[:, :, 1]
+    hb = head_lab[:, :, 2]
+    dark_mask = np.clip((162.0 - hl) / 48.0, 0.0, 1.0)
+    auburn_hair = np.clip((hb - 140.0) / 16.0, 0.0, 1.0) * np.clip((ha - 134.0) / 14.0, 0.0, 1.0) * np.clip((185.0 - hl) / 40.0, 0.0, 1.0)
+    strand_mask = np.clip(np.maximum(dark_mask, auburn_hair * 0.9), 0.0, 1.0)
+    hair_w = np.clip(
+        np.maximum.reduce([top_crown, side_hair, side_hair_r]) * np.clip((195.0 - hl) / 40.0, 0.0, 1.0)
+        + beard_zone * strand_mask * (1.0 - lip_protect),
+        0.0,
+        1.0,
+    )
+    brow_zone = (
+        np.clip((ny - 0.23) / 0.03, 0.0, 1.0)
+        * np.clip((0.31 - ny) / 0.03, 0.0, 1.0)
+        * np.clip((nx - 0.34) / 0.04, 0.0, 1.0)
+        * np.clip((0.66 - nx) / 0.04, 0.0, 1.0)
+    )
+    hair_w = np.clip(np.maximum(hair_w, brow_zone * dark_mask * 0.85), 0.0, 1.0)
+    hair_w = cv2.GaussianBlur(hair_w.astype(np.float32), (5, 5), 0)
+
+    skin_w = np.clip(1.0 - hair_w - lip_protect * 0.8, 0.0, 1.0)
+    new_head_lab = head_lab.copy()
+    new_head_lab[:, :, 0] = np.clip(new_head_lab[:, :, 0] - 28.0 * skin_w, 0, 255)
+    new_head_lab[:, :, 1] = np.clip(new_head_lab[:, :, 1] + 4.0 * skin_w, 0, 255)
+    new_head_lab[:, :, 2] = np.clip(new_head_lab[:, :, 2] + 18.0 * skin_w, 0, 255)
+    new_head_lab[:, :, 0] = np.clip(new_head_lab[:, :, 0] * (1.0 - 0.72 * hair_w), 12, 255)
+    new_head_lab[:, :, 1] = new_head_lab[:, :, 1] * (1.0 - 0.90 * hair_w) + 128.0 * (0.90 * hair_w)
+    new_head_lab[:, :, 2] = new_head_lab[:, :, 2] * (1.0 - 0.90 * hair_w) + 128.5 * (0.90 * hair_w)
+    new_head = cv2.cvtColor(np.clip(new_head_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+    # 3. Body texture: matching sawo matang skin tone (zero neck/arm seam)
+    body_bgr = _read_img_bgr("AvatarBodyMale_Color_1K")
+    new_body = _shift_skin_to_sawo_matang(body_bgr)
+
+    # 4. Eyes texture: warm dark brown Indonesian iris
+    eyes_bgr = _read_img_bgr("AvatarEyes_Color_512")
+    new_eyes = eyes_bgr.copy()
+    eh, ew = eyes_bgr.shape[:2]
+    iris_band = int(eh * 0.22)
+    iris_lab = cv2.cvtColor(new_eyes[:iris_band, :], cv2.COLOR_BGR2LAB).astype(np.float32)
+    iris_lab[:, :, 0] = np.clip(iris_lab[:, :, 0] * 0.52, 10, 255)
+    iris_lab[:, :, 1] = np.clip(iris_lab[:, :, 1] + 5.0, 0, 255)
+    iris_lab[:, :, 2] = np.clip(iris_lab[:, :, 2] + 12.0, 0, 255)
+    new_eyes[:iris_band, :] = cv2.cvtColor(iris_lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
+    cy_e, cx_e = int(eh * 0.60), int(ew * 0.50)
+    ey_grid, ex_grid = np.mgrid[0:eh, 0:ew]
+    dist_e = np.hypot(ex_grid - cx_e, ey_grid - cy_e)
+    iris_ring = np.clip(1.0 - np.abs(dist_e - eh * 0.088) / (eh * 0.03), 0.0, 1.0)
+    ring_lab = cv2.cvtColor(new_eyes, cv2.COLOR_BGR2LAB).astype(np.float32)
+    ring_lab[:, :, 0] = np.clip(ring_lab[:, :, 0] * (1.0 - 0.58 * iris_ring), 8, 255)
+    ring_lab[:, :, 1] = np.clip(ring_lab[:, :, 1] + 5.0 * iris_ring, 0, 255)
+    ring_lab[:, :, 2] = np.clip(ring_lab[:, :, 2] + 14.0 * iris_ring, 0, 255)
+    new_eyes = cv2.cvtColor(ring_lab.astype(np.uint8), cv2.COLOR_LAB2BGR)
+
+    def _encode_jpg(img: Any, quality: int = 92) -> bytes:
+        ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        if not ok:
+            raise RuntimeError("Gagal encode JPEG texture GLB.")
+        return buf.tobytes()
+
+    if debug_dir is not None:
+        dd = Path(debug_dir)
+        dd.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(dd / "longsleeve_Debed_Color_1K.jpg"), new_shirt)
+        cv2.imwrite(str(dd / "AvatarHeadMale_Color_1K.jpg"), new_head)
+        cv2.imwrite(str(dd / "AvatarBodyMale_Color_1K.jpg"), new_body)
+        cv2.imwrite(str(dd / "AvatarEyes_Color_512.jpg"), new_eyes)
+
+    replacements = {
+        "longsleeve_Debed_Color_1K": _encode_jpg(new_shirt, 92),
+        "AvatarHeadMale_Color_1K": _encode_jpg(new_head, 92),
+        "AvatarBodyMale_Color_1K": _encode_jpg(new_body, 92),
+        "AvatarEyes_Color_512": _encode_jpg(new_eyes, 92),
+    }
+    repack_glb_images(src_glb, out_glb, replacements)
+    return Path(out_glb)
 
 
 def web_static_dir() -> Path:
@@ -907,10 +1157,12 @@ __all__ = [
     "DEFAULT_UI_HOST",
     "DEFAULT_UI_PORT",
     "AndyAvatarServer",
+    "build_batik_indonesian_glb",
     "default_avatar_path",
     "default_portrait_path",
     "detect_portrait_landmarks",
     "ensure_default_avatar",
+    "repack_glb_images",
     "validate_image_bytes",
     "web_static_dir",
     "words_to_viseme_cues",
