@@ -704,10 +704,10 @@ class TrilingualTTS:
                 spoken,
                 voice,
                 rate=self.rate,
-                connect_timeout=15,
-                receive_timeout=30,
+                connect_timeout=5,
+                receive_timeout=15,
                 max_retries=2,
-                retry_delay=0.5,
+                retry_delay=0.3,
             )
             await communicate.save(str(out_path))
 

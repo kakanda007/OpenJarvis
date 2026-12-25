@@ -1015,6 +1015,61 @@ def _process_single_turn(
                     f"{web_res.latency_ms:.0f} ms]"
                 )
         if web_res.results:
+            direct_answer = (
+                engine.format_direct_answer(web_res, language=reply_lang)
+                if (not no_deterministic and mode != "classai")
+                else None
+            )
+            if direct_answer:
+                if history is not None:
+                    history.append(Message(role=Role.USER, content=llm_query))
+                    history.append(Message(role=Role.ASSISTANT, content=direct_answer))
+                if not quiet_badge:
+                    print(f"[ANDY · deterministik · 0 token · {web_res.latency_ms:.0f} ms]")
+                print(f"{prefix_output}{direct_answer}")
+                if not quiet_badge:
+                    footer = engine.format_sources_footer(web_res)
+                    if footer:
+                        print(footer)
+                if speak_enabled:
+                    active_voice = tts_voice_override or os.environ.get("ANDY_ACTIVE_TTS_VOICE") or None
+                    if stream_tts:
+                        chunker = SentenceChunker()
+                        player = StreamingTTSPlayer(
+                            tts,
+                            language=reply_lang,
+                            model_override=tts_model_override,
+                            voice_override=active_voice,
+                            t0=time.perf_counter(),
+                        )
+                        player.start()
+                        for sentence in chunker.feed(direct_answer):
+                            player.submit(sentence)
+                        for tail in chunker.flush():
+                            player.submit(tail)
+                        sres = player.finish()
+                        if not quiet_badge:
+                            if sres.backend != "none" and sres.segments > 0:
+                                print(
+                                    f"[TTS stream · {sres.backend} · {sres.language} · {sres.voice} · "
+                                    f"{sres.segments} segmen · pertama bunyi: {sres.first_audio_ms:.0f} ms · "
+                                    f"audio: {sres.total_play_ms:.0f} ms · LLM: 0 ms]"
+                                )
+                            elif sres.backend == "none":
+                                print(f"[TTS skipped · {sres.language} · tidak ada suara pria offline ({sres.voice})]")
+                        if player.errors:
+                            print(f"[TTS warning: {'; '.join(player.errors[:2])}]", file=sys.stderr)
+                    else:
+                        _speak_safely(
+                            tts,
+                            direct_answer,
+                            language=reply_lang,
+                            process_ms=web_res.latency_ms,
+                            tts_model_override=tts_model_override,
+                            tts_voice_override=active_voice,
+                            show_badge=not quiet_badge,
+                        )
+                return 0
             web_context = engine.format_for_prompt(web_res)
 
     if history is not None:
@@ -1993,6 +2048,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
         while not cmd_queue.empty():
             _handle_control_input(cmd_queue.get_nowait())
 
+    announced_exit = False
     try:
         while not stop_event.is_set():
             _drain_pending()
@@ -2030,7 +2086,8 @@ def _cmd_listen(args: argparse.Namespace) -> int:
 
             if is_exit_listener_phrase(res.text):
                 print(f"Anda [{res.language}] > {res.text}")
-                print("ANDY > Sampai jumpa, Ka.")
+                announced_exit = True
+                print("ANDY > Mode listening selesai. Sampai jumpa, Ka.")
                 _speak_safely(tts, "Sampai jumpa, Ka.", language="id", show_badge=False)
                 break
 
@@ -2080,7 +2137,8 @@ def _cmd_listen(args: argparse.Namespace) -> int:
                     print("ANDY > Suara belum tertangkap jelas, kembali ke standby (panggil 'Hey Andy' lagi).")
                     continue
                 if is_exit_listener_phrase(command_text):
-                    print("ANDY > Sampai jumpa, Ka.")
+                    announced_exit = True
+                    print("ANDY > Mode listening selesai. Sampai jumpa, Ka.")
                     _speak_safely(tts, "Sampai jumpa, Ka.", language="id", show_badge=False)
                     break
                 if is_stop_listening_phrase(command_text):
@@ -2112,7 +2170,8 @@ def _cmd_listen(args: argparse.Namespace) -> int:
         store.clear_state()
         signal.signal(signal.SIGINT, prev_sigint)
         signal.signal(signal.SIGTERM, prev_sigterm)
-    print("ANDY > Mode listening selesai. Sampai jumpa, Ka.")
+    if not announced_exit:
+        print("ANDY > Mode listening selesai. Sampai jumpa, Ka.")
     return 0
 
 

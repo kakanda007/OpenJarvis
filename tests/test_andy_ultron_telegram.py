@@ -228,3 +228,54 @@ def test_convert_audio_to_ogg_opus(tmp_path: Path):
     data = ogg_path.read_bytes()
     assert data.startswith(b"OggS")
     assert len(data) > 100
+
+
+def test_telegram_bridge_instant_weather_skips_llm(tmp_path: Path):
+    from openjarvis.stive.search import AndyWebSearch, SearchItem, SearchResponse
+
+    class _FakeWeatherSearch(AndyWebSearch):
+        def search(self, query: str, **kwargs):
+            return SearchResponse(
+                query=query,
+                mode="weather",
+                backend="open-meteo",
+                region="id-id",
+                results=[
+                    SearchItem(
+                        title="Cuaca Surabaya, Indonesia (Open-Meteo)",
+                        url="https://open-meteo.com/",
+                        snippet=(
+                            "Kondisi saat ini di Surabaya, Indonesia: gerimis sedang, suhu 28°C "
+                            "(terasa seperti 33°C), kelembapan 79%, angin 10.7 km/jam. "
+                            "Rentang hari ini: 25.7°C–31.6°C, peluang hujan maks 100%."
+                        ),
+                        source="Open-Meteo",
+                    )
+                ],
+                latency_ms=420.0,
+            )
+
+    def _boom_llm(_dec, _msgs):
+        raise AssertionError("LLM must not be called for direct weather")
+
+    mem = AndyMemoryStore(base_dir=tmp_path)
+    router = HybridRouter(
+        local_model="qwen2.5:3b",
+        cloud_model="claude-sonnet-5.5",
+        routing_mode="auto",
+        ollama_health_fn=lambda: True,
+        classai_health_fn=lambda: True,
+    )
+    bridge = AndyTelegramBridge(
+        router=router,
+        memory_store=mem,
+        search_engine=_FakeWeatherSearch(),
+        llm_caller=_boom_llm,
+        prompt_builder=lambda lang, query, extra_context="": f"SYS:{lang}",
+    )
+    reply, lang = bridge.process_text(1, "cuaca di Surabaya gimana")
+    assert lang == "id"
+    assert "Surabaya" in reply
+    assert ", Ka." in reply
+    assert "Sumber:" in reply
+    assert "°C sampai " in reply

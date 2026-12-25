@@ -632,6 +632,32 @@ class AndyWebSearch:
                 error=str(exc),
             )
 
+    def format_direct_answer(
+        self,
+        response: SearchResponse,
+        *,
+        language: str = "id",
+    ) -> Optional[str]:
+        """Return a polished 0-token answer for structured Open-Meteo weather results."""
+        if response.backend != "open-meteo" or response.mode != "weather" or not response.results:
+            return None
+        lang = (language or "id").strip().lower()
+        if lang not in ("id", "en"):
+            return None
+        snippet = response.results[0].snippet.strip()
+        if not snippet:
+            return None
+        if lang == "id":
+            polished = (
+                snippet.replace("°C–", "°C sampai ")
+                .replace("maks ", "hingga ")
+                .replace(" (terasa seperti ", ", terasa seperti ")
+                .replace("), ", ", ")
+                .rstrip(".")
+            )
+            return f"{polished}, Ka."
+        return snippet.replace("°C–", "°C to ")
+
     def format_for_prompt(
         self,
         response: SearchResponse,

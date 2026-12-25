@@ -294,3 +294,63 @@ def test_voice_exit_phrase():
     assert _is_voice_exit_phrase("keluar") is True
     assert _is_voice_exit_phrase("selesai!") is True
     assert _is_voice_exit_phrase("bagaimana cara keluar dari vim") is False
+
+
+def test_format_direct_weather_answer_id_en_and_passthrough():
+    from openjarvis.stive.search import SearchItem, SearchResponse
+
+    engine = AndyWebSearch()
+    wx_id = SearchResponse(
+        query="cuaca di Surabaya gimana",
+        mode="weather",
+        backend="open-meteo",
+        region="id-id",
+        results=[
+            SearchItem(
+                title="Cuaca Surabaya, Indonesia (Open-Meteo)",
+                url="https://open-meteo.com/",
+                snippet=(
+                    "Kondisi saat ini di Surabaya, Indonesia: gerimis sedang, suhu 28°C "
+                    "(terasa seperti 33°C), kelembapan 79%, angin 10.7 km/jam. "
+                    "Rentang hari ini: 25.7°C–31.6°C, peluang hujan maks 100%."
+                ),
+                source="Open-Meteo",
+            )
+        ],
+    )
+    ans_id = engine.format_direct_answer(wx_id, language="id")
+    assert ans_id is not None
+    assert ans_id.endswith(", Ka.")
+    assert "°C sampai " in ans_id
+    assert "hingga 100%" in ans_id
+    assert "maks " not in ans_id
+    assert "°C–" not in ans_id
+    assert ", terasa seperti 33°C, kelembapan" in ans_id
+
+    wx_en = SearchResponse(
+        query="weather in Tokyo today",
+        mode="weather",
+        backend="open-meteo",
+        region="wt-wt",
+        results=[
+            SearchItem(
+                title="Weather in Tokyo, Japan (Open-Meteo)",
+                url="https://open-meteo.com/",
+                snippet="Current conditions in Tokyo, Japan: rain, 6°C. Today's range: 4°C–8°C, rain chance up to 90%.",
+                source="Open-Meteo",
+            )
+        ],
+    )
+    ans_en = engine.format_direct_answer(wx_en, language="en")
+    assert ans_en is not None and "°C to 8°C" in ans_en
+
+    assert engine.format_direct_answer(wx_id, language="ja") is None
+
+    ddgs_res = SearchResponse(
+        query="rilis Python terbaru",
+        mode="text",
+        backend="ddgs",
+        region="id-id",
+        results=[SearchItem(title="Python", url="https://python.org", snippet="Python 3.15")],
+    )
+    assert engine.format_direct_answer(ddgs_res, language="id") is None

@@ -415,6 +415,19 @@ class AndyTelegramBridge:
                 timelimit=intent.timelimit,
             )
             if web_res.results:
+                direct_answer = (
+                    self.search_engine.format_direct_answer(web_res, language=reply_lang)
+                    if sess.mode != "classai"
+                    else None
+                )
+                if direct_answer:
+                    sess.history.append(Message(role=Role.USER, content=llm_query))
+                    sess.history.append(Message(role=Role.ASSISTANT, content=direct_answer))
+                    if len(sess.history) > _MAX_HISTORY_MESSAGES:
+                        sess.history = sess.history[-_MAX_HISTORY_MESSAGES:]
+                    footer = self.search_engine.format_sources_footer(web_res)
+                    final_text = f"{direct_answer}\n\n{footer}" if footer else direct_answer
+                    return final_text, reply_lang
                 web_context = self.search_engine.format_for_prompt(web_res)
 
         sys_prompt = self._build_prompt(sess.lang, query=llm_query, extra_context=web_context)
