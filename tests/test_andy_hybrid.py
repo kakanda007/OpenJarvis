@@ -158,6 +158,8 @@ def test_andy_persona_loads_via_system_prompt_builder():
         cfg_path = tmp_dir / "config.toml"
         cfg_path.write_text(template, encoding="utf-8")
         cfg = load_config(cfg_path)
+        cfg.memory_files.memory_path = ""
+        cfg.memory_files.user_path = ""
         prompt = SystemPromptBuilder(
             agent_template=cfg.agent.default_system_prompt,
             memory_files_config=cfg.memory_files,

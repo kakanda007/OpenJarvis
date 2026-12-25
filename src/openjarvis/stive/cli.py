@@ -22,6 +22,7 @@ from openjarvis.core.types import Message, Role
 from openjarvis.engine import get_engine
 from openjarvis.prompt.builder import SystemPromptBuilder
 from openjarvis.stive.commands import match_command
+from openjarvis.stive.face import AndyFaceEngine
 from openjarvis.stive.memory import AndyMemoryStore
 from openjarvis.stive.router import HybridRouter, RouteDecision, strip_route_prefix
 from openjarvis.stive.voice import (
@@ -431,6 +432,12 @@ def _cmd_status(_args: argparse.Namespace) -> int:
         f"MEMORY.md={'OK' if mem_stat['memory_exists'] else 'MISSING'} | "
         f"tersimpan={mem_stat['total_memories']} (FTS5={'ON' if mem_stat['fts_enabled'] else 'OFF'})"
     )
+    face_stat = AndyFaceEngine().status()
+    print(
+        f"Face ID lokal: cv2={face_stat['cv2']} | YuNet={'OK' if face_stat['yunet_ready'] else 'MISSING'} | "
+        f"SFace={'OK' if face_stat['sface_ready'] else 'MISSING'} | "
+        f"profil={face_stat['enrolled_count']} ({face_stat['total_samples']} sampel, thr={face_stat['threshold']:.2f})"
+    )
     print("-" * 56)
     print("Estimasi Latency (Apple M1 16 GB):")
     print("  Tier 0 (deterministik) : ~1–150 ms (0 token)")
@@ -779,6 +786,118 @@ def _cmd_transcribe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_face_gate(
+    *,
+    speak_enabled: bool,
+    tts: TrilingualTTS,
+    lang_pref: str,
+) -> bool:
+    engine = AndyFaceEngine()
+    print("📷 Memverifikasi wajah lewat kamera MacBook...")
+    try:
+        res = engine.verify_from_camera()
+    except Exception as exc:
+        print(f"Error verifikasi wajah: {exc}", file=sys.stderr)
+        return False
+    if res.matched and res.name:
+        greeting = (
+            f"Welcome back, Boss {res.name}. All systems are ready."
+            if lang_pref == "en"
+            else f"Selamat datang kembali, Bos {res.name}. Semua sistem siap."
+        )
+        print(f"[FACE · OK · {res.name} · skor={res.score:.3f}/{res.threshold:.2f} · {res.latency_ms:.0f} ms]")
+        print(f"ANDY > {greeting}")
+        if speak_enabled:
+            _speak_safely(tts, greeting, language=lang_pref)
+        return True
+    print(
+        f"[FACE · DITOLAK · skor terbaik={res.score:.3f}/{res.threshold:.2f} · {res.samples_checked} sampel]"
+    )
+    print("ANDY > Wajah tidak dikenali, akses dibatalkan.")
+    if speak_enabled:
+        _speak_safely(tts, "Maaf, wajah tidak dikenali.", language="id")
+    return False
+
+
+def _cmd_face(args: argparse.Namespace) -> int:
+    engine = AndyFaceEngine()
+    action = args.action
+    if action == "warmup":
+        print("⏳ Mengunduh / memuat model YuNet (~230 KB) & SFace (~37 MB)...")
+        try:
+            elapsed = engine.warmup()
+        except KeyboardInterrupt:
+            print("\nDibatalkan.")
+            return 130
+        print(f"✅ Model Face Recognition siap ({elapsed:.1f} dtk) di {engine.models_dir}")
+        return 0
+    if action == "list":
+        items = engine.list_enrolled()
+        if not items:
+            print("Belum ada profil wajah terdaftar. Jalankan: face enroll \"Stive\"")
+            return 0
+        print(f"Profil wajah terdaftar ({len(items)}):")
+        for item in items:
+            print(f"- {item['name']} | {item['samples']} sampel embedding | update: {item['updated_at']}")
+        return 0
+    if action == "delete":
+        if not args.name:
+            print("Error: sebutkan nama profil, contoh: face delete Stive", file=sys.stderr)
+            return 1
+        ok = engine.delete_user(args.name)
+        print(f"Profil wajah '{args.name}' dihapus." if ok else f"Profil '{args.name}' tidak ditemukan.")
+        return 0 if ok else 1
+    if action == "enroll":
+        if not args.name:
+            print("Error: sebutkan nama profil, contoh: face enroll Stive", file=sys.stderr)
+            return 1
+        try:
+            if args.image:
+                total = engine.enroll_from_image(args.name, Path(args.image), append=bool(args.append))
+            else:
+                mode_label = "menambahkan (mis. pakai kacamata)" if args.append else "mendaftarkan"
+                print(f"📷 {mode_label.capitalize()} {args.samples} sampel wajah untuk '{args.name}'...")
+                print("   Tatap kamera dan sedikit miringkan kepala kiri/kanan.")
+                total = engine.enroll_from_camera(
+                    args.name,
+                    num_samples=int(args.samples),
+                    append=bool(args.append),
+                )
+        except Exception as exc:
+            print(f"Error enroll wajah: {exc}", file=sys.stderr)
+            return 1
+        print(f"✅ Profil wajah '{args.name}' tersimpan ({total} sampel embedding di {engine.db_path}).")
+        return 0
+    if action == "verify":
+        try:
+            res = engine.verify_from_image(Path(args.image)) if args.image else engine.verify_from_camera()
+        except Exception as exc:
+            print(f"Error verifikasi wajah: {exc}", file=sys.stderr)
+            return 1
+        if res.matched and res.name:
+            lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
+            greeting = (
+                f"Welcome back, Boss {res.name}. All systems are ready."
+                if lang_pref == "en"
+                else f"Selamat datang kembali, Bos {res.name}. Semua sistem siap."
+            )
+            print(f"[FACE · OK · {res.name} · skor={res.score:.3f}/{res.threshold:.2f} · {res.latency_ms:.0f} ms]")
+            print(greeting)
+            if args.speak:
+                tts = TrilingualTTS(backend=args.tts_backend, classai_model=args.tts_model)
+                _speak_safely(
+                    tts,
+                    greeting,
+                    language=lang_pref,
+                    tts_model_override=args.tts_model,
+                    tts_voice_override=args.tts_voice,
+                )
+            return 0
+        print(f"[FACE · DITOLAK · skor terbaik={res.score:.3f}/{res.threshold:.2f} · {res.samples_checked} sampel]")
+        return 1
+    return 1
+
+
 def _cmd_chat(args: argparse.Namespace) -> int:
     router = _make_router(enable_deterministic=not args.no_deterministic)
     tts = TrilingualTTS(backend=args.tts_backend)
@@ -786,6 +905,9 @@ def _cmd_chat(args: argparse.Namespace) -> int:
     model_override: Optional[str] = args.model
     lang_pref = (args.lang or os.environ.get("ANDY_LANGUAGE", "auto")).lower()
     speak_enabled = bool(args.speak)
+    if getattr(args, "face_auth", False):
+        if not _verify_face_gate(speak_enabled=speak_enabled, tts=tts, lang_pref=lang_pref):
+            return 1
     history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
 
     print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
@@ -862,6 +984,9 @@ def _cmd_voice(args: argparse.Namespace) -> int:
     mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
     model_override: Optional[str] = args.model
     lang_pref = (args.lang or os.environ.get("ANDY_LANGUAGE", "auto")).lower()
+    if getattr(args, "face_auth", False):
+        if not _verify_face_gate(speak_enabled=True, tts=tts, lang_pref=lang_pref):
+            return 1
     history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
 
     print("ANDY Voice Mode (ID · EN · JA) — Push-to-Talk")
@@ -1000,10 +1125,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_chat = sub.add_parser("chat", help="Mulai sesi obrolan interaktif dengan ANDY")
     _add_common(p_chat)
+    p_chat.add_argument("--face-auth", action="store_true", help="Verifikasi wajah lewat kamera sebelum masuk chat")
     p_chat.set_defaults(func=_cmd_chat)
 
-    p_voice = sub.add_parser("voice", help="Mulai sesi suara Push-to-Talk (ID/EN/JA)")
+    p_voice = sub.add_parser("voice", help="Mulai sesi suara Push-to-Talk (ID/EN/JA/JV)")
     _add_common(p_voice)
+    p_voice.add_argument("--face-auth", action="store_true", help="Verifikasi wajah lewat kamera sebelum masuk mode voice")
     p_voice.set_defaults(func=_cmd_voice)
 
     p_speak = sub.add_parser("speak", help="Tes TTS langsung (ID/EN/JA/JV)")
@@ -1036,6 +1163,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_prof.add_argument("key", nargs="?", default=None, help="Nama field profil (misal: Nama)")
     p_prof.add_argument("value", nargs="*", help="Nilai field profil")
     p_prof.set_defaults(func=_cmd_profile)
+
+    p_face = sub.add_parser("face", help="Pengenalan wajah lokal offline (YuNet + SFace)")
+    p_face.add_argument("action", choices=("warmup", "enroll", "verify", "list", "delete"))
+    p_face.add_argument("name", nargs="?", default=None, help="Nama profil wajah (misal: Stive)")
+    p_face.add_argument("--append", action="store_true", help="Tambahkan sampel ke profil yang ada (mis. pakai kacamata)")
+    p_face.add_argument("--samples", type=int, default=5, help="Jumlah sampel kamera saat enroll")
+    p_face.add_argument("--image", default=None, help="Gunakan file gambar alih-alih kamera")
+    p_face.add_argument("--speak", action="store_true", help="Bacakan sapaan ANDY saat verifikasi berhasil")
+    p_face.add_argument("--lang", default=None, help="auto | id | en | ja | jv")
+    p_face.add_argument("--tts-backend", default=None, help="auto | edge | classai | piper | say")
+    p_face.add_argument("--tts-model", default=None, help="Model TTS ClassAI")
+    p_face.add_argument("--tts-voice", default=None, help="Voice ID TTS override")
+    p_face.set_defaults(func=_cmd_face)
 
     p_tr = sub.add_parser("transcribe", help="Transkripsi file audio dengan faster-whisper")
     p_tr.add_argument("--lang", default=None, help="auto | id | en | ja")

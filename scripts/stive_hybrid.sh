@@ -46,6 +46,8 @@ ANDY_PIPER_VOICE_JA="${ANDY_PIPER_VOICE_JA:-}"
 ANDY_PIPER_VOICE_JV="${ANDY_PIPER_VOICE_JV:-}"
 ANDY_TTS_ALLOW_FEMALE_SAY="${ANDY_TTS_ALLOW_FEMALE_SAY:-false}"
 ANDY_VAD_THRESHOLD="${ANDY_VAD_THRESHOLD:-0.015}"
+ANDY_FACE_THRESHOLD="${ANDY_FACE_THRESHOLD:-0.38}"
+ANDY_FACE_CAMERA_INDEX="${ANDY_FACE_CAMERA_INDEX:-0}"
 CLASSAI_BASE_URL="${CLASSAI_BASE_URL:-https://router.classai.id/v1}"
 CLASSAI_API_KEY="${CLASSAI_API_KEY:-}"
 CLASSAI_MODEL="${CLASSAI_MODEL:-claude-sonnet-5.5}"
@@ -84,6 +86,12 @@ Penggunaan:
   ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
       Tes TTS langsung (edge-tts + fallback offline macOS say).
 
+  ./scripts/stive_hybrid.sh face warmup|enroll|verify|list|delete [...]
+      Pengenalan wajah 100% lokal (YuNet + SFace, dukung --append untuk kacamata).
+
+  ./scripts/stive_hybrid.sh install-face
+      Pasang opencv-python-headless ke .venv.
+
   ./scripts/stive_hybrid.sh memory init|list|add|search|forget [...]
       Kelola memori jangka panjang lokal (USER.md, MEMORY.md, SQLite FTS5).
 
@@ -119,6 +127,10 @@ Opsi parameter:
   --gender <g>            Filter gender untuk subcommand voices (all|pria|wanita)
   --search <q>            Filter nama/ID untuk subcommand voices
   --speak                 Bacakan jawaban dengan TTS
+  --face-auth             Verifikasi wajah dulu sebelum masuk chat / voice
+  --append                Tambahkan sampel wajah ke profil yang ada (kacamata)
+  --samples <n>           Jumlah sampel kamera saat face enroll (default: 5)
+  --image <path>          Gunakan file gambar untuk face enroll / verify
   --out <path>            Simpan audio MP3 (khusus perintah speak)
   --no-deterministic      Lewati router perintah cepat
   --quiet-badge           Sembunyikan badge tier/model
@@ -151,6 +163,10 @@ GENDER_FILTER=""
 SEARCH_FILTER=""
 OUT_PATH=""
 SPEAK_FLAG=0
+FACE_AUTH_FLAG=0
+APPEND_FLAG=0
+SAMPLES_OVERRIDE=""
+IMAGE_PATH=""
 NO_DETERMINISTIC=0
 QUIET_BADGE=0
 POSITIONAL=()
@@ -209,6 +225,22 @@ while [[ $# -gt 0 ]]; do
     --speak)
       SPEAK_FLAG=1
       shift
+      ;;
+    --face-auth)
+      FACE_AUTH_FLAG=1
+      shift
+      ;;
+    --append)
+      APPEND_FLAG=1
+      shift
+      ;;
+    --samples)
+      SAMPLES_OVERRIDE="$2"
+      shift 2
+      ;;
+    --image)
+      IMAGE_PATH="$2"
+      shift 2
       ;;
     --no-deterministic)
       NO_DETERMINISTIC=1
@@ -275,6 +307,8 @@ export ANDY_PIPER_VOICE_JA
 export ANDY_PIPER_VOICE_JV
 export ANDY_TTS_ALLOW_FEMALE_SAY
 export ANDY_VAD_THRESHOLD
+export ANDY_FACE_THRESHOLD
+export ANDY_FACE_CAMERA_INDEX
 export CLASSAI_BASE_URL
 export CLASSAI_API_KEY
 export CLASSAI_MODEL
@@ -305,6 +339,9 @@ if [[ -n "${TTS_VOICE_OVERRIDE}" ]]; then
 fi
 if [[ "${SPEAK_FLAG}" -eq 1 ]]; then
   ANDY_FLAGS+=("--speak")
+fi
+if [[ "${FACE_AUTH_FLAG}" -eq 1 ]]; then
+  ANDY_FLAGS+=("--face-auth")
 fi
 if [[ "${NO_DETERMINISTIC}" -eq 1 ]]; then
   ANDY_FLAGS+=("--no-deterministic")
@@ -346,6 +383,37 @@ out_path.write_text(template, encoding="utf-8")
 print(f"Config ANDY rendered ke: {out_path}")
 PY
     ${PY_BIN} -m openjarvis.stive.cli memory init
+    ;;
+  install-face)
+    exec uv pip install --python "${REPO_DIR}/.venv/bin/python" opencv-python-headless
+    ;;
+  face)
+    F_ARGS=()
+    if [[ "${APPEND_FLAG}" -eq 1 ]]; then
+      F_ARGS+=("--append")
+    fi
+    if [[ -n "${SAMPLES_OVERRIDE}" ]]; then
+      F_ARGS+=("--samples" "${SAMPLES_OVERRIDE}")
+    fi
+    if [[ -n "${IMAGE_PATH}" ]]; then
+      F_ARGS+=("--image" "${IMAGE_PATH}")
+    fi
+    if [[ "${SPEAK_FLAG}" -eq 1 ]]; then
+      F_ARGS+=("--speak")
+    fi
+    if [[ -n "${LANG_OVERRIDE}" ]]; then
+      F_ARGS+=("--lang" "${LANG_OVERRIDE}")
+    fi
+    if [[ -n "${TTS_BACKEND_OVERRIDE}" ]]; then
+      F_ARGS+=("--tts-backend" "${TTS_BACKEND_OVERRIDE}")
+    fi
+    if [[ -n "${TTS_MODEL_OVERRIDE}" ]]; then
+      F_ARGS+=("--tts-model" "${TTS_MODEL_OVERRIDE}")
+    fi
+    if [[ -n "${TTS_VOICE_OVERRIDE}" ]]; then
+      F_ARGS+=("--tts-voice" "${TTS_VOICE_OVERRIDE}")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli face ${POSITIONAL[@]+"${POSITIONAL[@]}"} ${F_ARGS[@]+"${F_ARGS[@]}"}
     ;;
   memory)
     exec ${PY_BIN} -m openjarvis.stive.cli memory ${POSITIONAL[@]+"${POSITIONAL[@]}"}
