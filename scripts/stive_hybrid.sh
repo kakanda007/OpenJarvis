@@ -55,6 +55,16 @@ ANDY_WEB_REGION="${ANDY_WEB_REGION:-auto}"
 ANDY_STREAM_TTS="${ANDY_STREAM_TTS:-true}"
 ANDY_WAKE_CHIME="${ANDY_WAKE_CHIME:-true}"
 ANDY_WAKE_WORDS="${ANDY_WAKE_WORDS:-}"
+ANDY_DEFAULT_CITY="${ANDY_DEFAULT_CITY:-Jakarta}"
+ULTRON_BRIEFING_CRON="${ULTRON_BRIEFING_CRON:-0 8 * * *}"
+ULTRON_CHECK_INTERVAL_MIN="${ULTRON_CHECK_INTERVAL_MIN:-15}"
+ULTRON_BATTERY_ALERT="${ULTRON_BATTERY_ALERT:-20}"
+ULTRON_RAM_ALERT="${ULTRON_RAM_ALERT:-85}"
+ULTRON_DISK_ALERT_GB="${ULTRON_DISK_ALERT_GB:-20}"
+TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
+TELEGRAM_ALLOWED_USER_IDS="${TELEGRAM_ALLOWED_USER_IDS:-}"
+TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-}"
+TELEGRAM_VOICE_REPLY="${TELEGRAM_VOICE_REPLY:-auto}"
 CLASSAI_BASE_URL="${CLASSAI_BASE_URL:-https://router.classai.id/v1}"
 CLASSAI_API_KEY="${CLASSAI_API_KEY:-}"
 CLASSAI_MODEL="${CLASSAI_MODEL:-claude-sonnet-5.5}"
@@ -98,6 +108,12 @@ Penggunaan:
 
   ./scripts/stive_hybrid.sh listen [start|stop|off|pause|resume|on|status] [opsi]
       Mode Wake Word hands-free ("Hey Andy") + Streaming TTS dengan kontrol start/stop/pause.
+
+  ./scripts/stive_hybrid.sh ultron [briefing|check|start|stop|status] [opsi]
+      Ultron Layer: morning briefing, watchdog baterai/RAM/disk/upstream, & daemon terjadwal.
+
+  ./scripts/stive_hybrid.sh telegram [status|start|test-send] [opsi]
+      Telegram Bot Bridge untuk chat & voice note ANDY dari HP (wajib allowlist User ID).
 
   ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
       Tes TTS langsung (edge-tts + fallback offline macOS say).
@@ -146,6 +162,15 @@ Opsi parameter:
   --no-stream-tts         Matikan Streaming TTS per kalimat
   --no-chime              Matikan bunyi chime macOS (khusus listen)
   --wake-words <csv>      Daftar wake word kustom dipisahkan koma (khusus listen)
+  --city <kota>           Kota cuaca default untuk ultron briefing
+  --interval <menit>      Interval cek watchdog ultron start (default: 15)
+  --no-news               Lewati berita pada ultron briefing
+  --fetch                 Jalankan git fetch upstream pada ultron check/briefing
+  --ai                    Rangkum briefing dengan LLM gaya Jarvis
+  --once-daily            Jalankan briefing hanya sekali per hari
+  --notify                Kirim notifikasi macOS pada ultron
+  --telegram              Kirim briefing/alert ke Telegram
+  --voice-reply <mode>    auto | always | off (khusus telegram start)
   --web                   Paksa aktifkan pencarian web untuk perintah ini
   --no-web                Nonaktifkan pencarian web untuk perintah ini
   --news                  Mode berita khusus subcommand search
@@ -192,6 +217,15 @@ SPEAK_FLAG=0
 NO_STREAM_TTS_FLAG=0
 NO_CHIME_FLAG=0
 WAKE_WORDS_OVERRIDE=""
+CITY_OVERRIDE=""
+INTERVAL_OVERRIDE=""
+NO_NEWS_FLAG=0
+FETCH_FLAG=0
+AI_FLAG=0
+ONCE_DAILY_FLAG=0
+NOTIFY_FLAG=0
+TELEGRAM_FLAG=0
+VOICE_REPLY_OVERRIDE=""
 WEB_FLAG=0
 NO_WEB_FLAG=0
 NEWS_FLAG=0
@@ -272,6 +306,42 @@ while [[ $# -gt 0 ]]; do
       ;;
     --wake-words)
       WAKE_WORDS_OVERRIDE="$2"
+      shift 2
+      ;;
+    --city)
+      CITY_OVERRIDE="$2"
+      shift 2
+      ;;
+    --interval)
+      INTERVAL_OVERRIDE="$2"
+      shift 2
+      ;;
+    --no-news)
+      NO_NEWS_FLAG=1
+      shift
+      ;;
+    --fetch)
+      FETCH_FLAG=1
+      shift
+      ;;
+    --ai)
+      AI_FLAG=1
+      shift
+      ;;
+    --once-daily)
+      ONCE_DAILY_FLAG=1
+      shift
+      ;;
+    --notify)
+      NOTIFY_FLAG=1
+      shift
+      ;;
+    --telegram)
+      TELEGRAM_FLAG=1
+      shift
+      ;;
+    --voice-reply)
+      VOICE_REPLY_OVERRIDE="$2"
       shift 2
       ;;
     --web)
@@ -393,6 +463,16 @@ export ANDY_WEB_REGION
 export ANDY_STREAM_TTS
 export ANDY_WAKE_CHIME
 export ANDY_WAKE_WORDS
+export ANDY_DEFAULT_CITY
+export ULTRON_BRIEFING_CRON
+export ULTRON_CHECK_INTERVAL_MIN
+export ULTRON_BATTERY_ALERT
+export ULTRON_RAM_ALERT
+export ULTRON_DISK_ALERT_GB
+export TELEGRAM_BOT_TOKEN
+export TELEGRAM_ALLOWED_USER_IDS
+export TELEGRAM_CHAT_ID
+export TELEGRAM_VOICE_REPLY
 export CLASSAI_BASE_URL
 export CLASSAI_API_KEY
 export CLASSAI_MODEL
@@ -589,6 +669,50 @@ PY
       L_ARGS+=("--wake-words" "${WAKE_WORDS_OVERRIDE}")
     fi
     exec ${PY_BIN} -m openjarvis.stive.cli listen ${POSITIONAL[@]+"${POSITIONAL[@]}"} ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"} ${L_ARGS[@]+"${L_ARGS[@]}"}
+    ;;
+  ultron)
+    U_ARGS=()
+    if [[ -n "${CITY_OVERRIDE}" ]]; then
+      U_ARGS+=("--city" "${CITY_OVERRIDE}")
+    fi
+    if [[ -n "${INTERVAL_OVERRIDE}" ]]; then
+      U_ARGS+=("--interval" "${INTERVAL_OVERRIDE}")
+    fi
+    if [[ "${NO_NEWS_FLAG}" -eq 1 ]]; then
+      U_ARGS+=("--no-news")
+    fi
+    if [[ "${FETCH_FLAG}" -eq 1 ]]; then
+      U_ARGS+=("--fetch")
+    fi
+    if [[ "${AI_FLAG}" -eq 1 ]]; then
+      U_ARGS+=("--ai")
+    fi
+    if [[ "${ONCE_DAILY_FLAG}" -eq 1 ]]; then
+      U_ARGS+=("--once-daily")
+    fi
+    if [[ "${NOTIFY_FLAG}" -eq 1 ]]; then
+      U_ARGS+=("--notify")
+    fi
+    if [[ "${TELEGRAM_FLAG}" -eq 1 ]]; then
+      U_ARGS+=("--telegram")
+    fi
+    if [[ "${SPEAK_FLAG}" -eq 1 ]]; then
+      U_ARGS+=("--speak")
+    fi
+    if [[ "${FACE_AUTH_FLAG}" -eq 1 ]]; then
+      U_ARGS+=("--face-auth")
+    fi
+    if [[ -n "${TTS_BACKEND_OVERRIDE}" ]]; then
+      U_ARGS+=("--tts-backend" "${TTS_BACKEND_OVERRIDE}")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli ultron ${POSITIONAL[@]+"${POSITIONAL[@]}"} ${U_ARGS[@]+"${U_ARGS[@]}"}
+    ;;
+  telegram)
+    TG_ARGS=()
+    if [[ -n "${VOICE_REPLY_OVERRIDE}" ]]; then
+      TG_ARGS+=("--voice-reply" "${VOICE_REPLY_OVERRIDE}")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli telegram ${POSITIONAL[@]+"${POSITIONAL[@]}"} ${TG_ARGS[@]+"${TG_ARGS[@]}"}
     ;;
   speak)
     SPEAK_ARGS=()

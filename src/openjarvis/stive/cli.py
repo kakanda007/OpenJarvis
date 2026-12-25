@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
@@ -34,6 +35,21 @@ from openjarvis.stive.search import (
     SearchIntent,
     detect_search_intent,
     strip_search_prefix,
+)
+from openjarvis.stive.telegram_bot import (
+    AndyTelegramBridge,
+    parse_allowed_user_ids,
+    telegram_dependency_status,
+)
+from openjarvis.stive.ultron import (
+    UltronStateStore,
+    build_briefing,
+    check_system_health,
+    format_health_report,
+    next_briefing_time,
+    resolve_telegram_chat_id,
+    send_macos_notification,
+    send_telegram_push,
 )
 from openjarvis.stive.voice import (
     DEFAULT_LANGUAGE,
@@ -719,6 +735,15 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     chime_raw = os.environ.get("ANDY_WAKE_CHIME", "true").strip().lower()
     chime_label = "OFF" if chime_raw in ("0", "false", "off", "no") else "ON"
     print(f"Wake / Listen: {l_label} | Stream TTS={stream_label} | chime={chime_label}")
+    u_state = UltronStateStore().read_daemon_state()
+    u_label = f"RUNNING (PID {u_state.get('pid')})" if u_state else "OFF"
+    tg_deps = telegram_dependency_status()
+    tg_token = bool(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip())
+    tg_allowed = len(parse_allowed_user_ids())
+    print(
+        f"Ultron / TG  : Ultron={u_label} | cron='{os.environ.get('ULTRON_BRIEFING_CRON', '0 8 * * *')}' | "
+        f"TG lib={tg_deps['python_telegram_bot']} | token={'TERISI' if tg_token else 'KOSONG'} | allow={tg_allowed}"
+    )
     print("-" * 56)
     print("Estimasi Latency (Apple M1 16 GB):")
     print("  Tier 0 (deterministik) : ~1–150 ms (0 token)")
@@ -2085,6 +2110,258 @@ def _cmd_listen(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ultron(args: argparse.Namespace) -> int:
+    action = (args.action or "briefing").strip().lower()
+    store = UltronStateStore()
+    tz_name = os.environ.get("JARVIS_TIMEZONE", "Asia/Jakarta")
+    city = args.city or os.environ.get("ANDY_DEFAULT_CITY", "Jakarta")
+    cron_expr = os.environ.get("ULTRON_BRIEFING_CRON", "0 8 * * *").strip()
+
+    if action == "status":
+        st = store.read_daemon_state()
+        print("ANDY Ultron Layer — Status")
+        print("=" * 48)
+        if st:
+            print(f"Daemon       : RUNNING (PID {st.get('pid')})")
+            print(f"Interval cek : tiap {st.get('interval_min')} menit")
+            print(f"Kota default : {st.get('city')}")
+            print(f"Notifikasi   : macOS={'ON' if st.get('notify') else 'OFF'} | Telegram={'ON' if st.get('telegram') else 'OFF'}")
+        else:
+            print("Daemon       : OFF (tidak berjalan)")
+        try:
+            nxt = next_briefing_time(cron_expr, tz_name=tz_name)
+            print(f"Briefing next: {nxt.strftime('%Y-%m-%d %H:%M')} ({cron_expr})")
+        except Exception as exc:
+            print(f"Briefing cron: {cron_expr} (error: {exc})")
+        print(
+            f"Ambang alert : baterai<={os.environ.get('ULTRON_BATTERY_ALERT', '20')}% | "
+            f"RAM>={os.environ.get('ULTRON_RAM_ALERT', '85')}% | "
+            f"SSD<={os.environ.get('ULTRON_DISK_ALERT_GB', '20')} GB"
+        )
+        tg_ready = bool(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()) and bool(resolve_telegram_chat_id())
+        print(f"Telegram push: {'SIAP' if tg_ready else 'BELUM DIKONFIGURASI'}")
+        return 0
+
+    if action in ("stop", "off"):
+        st = store.read_daemon_state()
+        if st is None:
+            print("Ultron daemon sudah OFF (tidak berjalan).")
+            return 0
+        pid = int(st.get("pid", 0) or 0)
+        store.send_daemon_command("stop")
+        for _ in range(15):
+            time.sleep(0.1)
+            if not store.is_pid_alive(pid):
+                store.clear_daemon_state()
+                print("⏹️  Ultron daemon dihentikan (OFF).")
+                return 0
+        if pid > 0 and store.is_pid_alive(pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        store.clear_daemon_state()
+        print("⏹️  Ultron daemon dihentikan (OFF).")
+        return 0
+
+    if action == "check":
+        health = check_system_health(repo_dir=_repo_dir(), fetch_upstream=bool(args.fetch))
+        report = format_health_report(health)
+        print(report)
+        if health.alerts:
+            alert_msg = " | ".join(health.alerts[:3])
+            if args.notify:
+                send_macos_notification("ANDY Ultron Alert", alert_msg)
+            if args.telegram:
+                ok, info = send_telegram_push(report)
+                print(f"[Telegram: {info}]" if ok else f"[Telegram warning: {info}]", file=sys.stderr)
+            if args.speak:
+                _speak_safely(TrilingualTTS(backend=args.tts_backend), "Perhatian Bos. " + " ".join(health.alerts), language="id")
+        elif args.speak:
+            _speak_safely(TrilingualTTS(backend=args.tts_backend), "Semua sistem MacBook normal, Bos.", language="id")
+        return 0
+
+    if action == "briefing":
+        tts = TrilingualTTS(backend=args.tts_backend)
+        if getattr(args, "face_auth", False):
+            if not _verify_face_gate(speak_enabled=bool(args.speak), tts=tts, lang_pref="id"):
+                return 1
+        if args.once_daily and store.briefing_done_today(tz_name=tz_name):
+            print("Briefing hari ini sudah pernah disampaikan, Bos.")
+            return 0
+
+        brief = build_briefing(
+            city=city,
+            include_news=not bool(args.no_news),
+            fetch_upstream=bool(args.fetch),
+            repo_dir=_repo_dir(),
+            timezone=tz_name,
+        )
+        display_text = brief.text
+        spoken_text = brief.spoken_text
+        if args.ai:
+            router = _make_router(enable_deterministic=False)
+            decision = router.decide("ringkas briefing pagi dalam Bahasa Indonesia", allow_deterministic=False)
+            msgs = [
+                Message(role=Role.SYSTEM, content=_build_system_prompt("id")),
+                Message(
+                    role=Role.USER,
+                    content=(
+                        "Rangkum briefing harian berikut dengan gaya Jarvis yang tenang, hangat, dan ringkas "
+                        "(maksimal 4 kalimat, tanpa menyalin URL):\n\n" + brief.text
+                    ),
+                ),
+            ]
+            try:
+                polished, elapsed_ms = _call_llm(decision, msgs)
+                if polished:
+                    display_text = f"{polished}\n\n---\n{brief.text}"
+                    spoken_text = polished
+                    print(_format_badge(decision, elapsed_ms))
+            except Exception as exc:
+                print(f"[Briefing AI fallback: {exc}]", file=sys.stderr)
+
+        print(display_text)
+        store.mark_briefing_done(tz_name=tz_name)
+        if args.notify:
+            send_macos_notification(brief.title, spoken_text[:220])
+        if args.telegram:
+            ok, info = send_telegram_push(f"🌅 {brief.title}\n\n{display_text}")
+            print(f"[Telegram: {info}]" if ok else f"[Telegram warning: {info}]", file=sys.stderr)
+        if args.speak:
+            _speak_safely(tts, spoken_text, language="id")
+        return 0
+
+    if action == "start":
+        existing = store.read_daemon_state()
+        if existing is not None:
+            print(f"Ultron daemon sudah berjalan (PID {existing.get('pid')}). Gunakan 'ultron stop' untuk menghentikan.")
+            return 0
+        raw_interval = args.interval or os.environ.get("ULTRON_CHECK_INTERVAL_MIN", "15")
+        try:
+            interval_min = max(1, int(raw_interval))
+        except ValueError:
+            interval_min = 15
+
+        stop_event = threading.Event()
+        prev_sigint = signal.getsignal(signal.SIGINT)
+        prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+        def _on_sig(_s: int, _f: object) -> None:
+            stop_event.set()
+
+        signal.signal(signal.SIGINT, _on_sig)
+        signal.signal(signal.SIGTERM, _on_sig)
+
+        store.write_daemon_state(
+            cron_expr=cron_expr,
+            interval_min=interval_min,
+            city=city,
+            notify=bool(args.notify),
+            telegram=bool(args.telegram),
+        )
+        nxt = next_briefing_time(cron_expr, tz_name=tz_name)
+        print("ANDY Ultron Daemon — RUNNING")
+        print("=" * 48)
+        print(f"Interval watchdog : tiap {interval_min} menit")
+        print(f"Briefing berikut  : {nxt.strftime('%Y-%m-%d %H:%M')} ({cron_expr})")
+        print(f"Kota default      : {city}")
+        print(f"Channel alert     : macOS={'ON' if args.notify else 'OFF'} | Telegram={'ON' if args.telegram else 'OFF'}")
+        print("Hentikan dengan   : Ctrl+C atau './scripts/stive_hybrid.sh ultron stop'")
+        last_check_ts = 0.0
+        try:
+            while not stop_event.is_set():
+                if store.pop_daemon_command() == "stop":
+                    break
+                now_ts = time.time()
+                now_dt = datetime.now(nxt.tzinfo) if nxt.tzinfo else datetime.now()
+
+                if now_dt >= nxt:
+                    brief = build_briefing(
+                        city=city,
+                        include_news=not bool(args.no_news),
+                        fetch_upstream=bool(args.fetch),
+                        repo_dir=_repo_dir(),
+                        timezone=tz_name,
+                    )
+                    print(f"\n[{brief.generated_at}] 🌅 Briefing terjadwal:\n{brief.text}\n")
+                    store.mark_briefing_done(tz_name=tz_name)
+                    if args.notify:
+                        send_macos_notification(brief.title, brief.spoken_text[:220])
+                    if args.telegram:
+                        send_telegram_push(f"🌅 {brief.title}\n\n{brief.text}")
+                    if args.speak:
+                        _speak_safely(TrilingualTTS(backend=args.tts_backend), brief.spoken_text, language="id")
+                    nxt = next_briefing_time(cron_expr, now=now_dt, tz_name=tz_name)
+                    print(f"Briefing berikut  : {nxt.strftime('%Y-%m-%d %H:%M')}")
+
+                if (now_ts - last_check_ts) >= interval_min * 60:
+                    last_check_ts = now_ts
+                    health = check_system_health(repo_dir=_repo_dir(), fetch_upstream=False)
+                    for alert in health.alerts:
+                        key = alert.split(":")[0].strip().lower()[:32]
+                        if store.should_send_alert(key, cooldown_seconds=3600.0, now_ts=now_ts):
+                            print(f"[{datetime.now().strftime('%H:%M')}] ⚠️  {alert}")
+                            if args.notify:
+                                send_macos_notification("ANDY Ultron Alert", alert)
+                            if args.telegram:
+                                send_telegram_push(f"⚠️ ANDY Ultron Alert:\n{alert}")
+                            store.mark_alert_sent(key, now_ts=now_ts)
+
+                time.sleep(1.0)
+        finally:
+            store.clear_daemon_state()
+            signal.signal(signal.SIGINT, prev_sigint)
+            signal.signal(signal.SIGTERM, prev_sigterm)
+        print("ANDY Ultron Daemon dihentikan.")
+        return 0
+
+    print(f"Error: aksi ultron tidak dikenal: {action!r}.", file=sys.stderr)
+    return 1
+
+
+def _cmd_telegram(args: argparse.Namespace) -> int:
+    action = (args.action or "status").strip().lower()
+    deps = telegram_dependency_status()
+    token_set = bool(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip())
+    allowed = parse_allowed_user_ids()
+    chat_id = resolve_telegram_chat_id()
+    vr = os.environ.get("TELEGRAM_VOICE_REPLY", "auto")
+
+    if action == "status":
+        print("ANDY Telegram Bot Bridge — Status")
+        print("=" * 48)
+        print(f"python-telegram-bot : {deps['python_telegram_bot']}")
+        print(f"PyAV (voice OGG)    : {deps['av']}")
+        print(f"TELEGRAM_BOT_TOKEN  : {'TERISI' if token_set else 'KOSONG'}")
+        print(f"Allowed User IDs    : {len(allowed)} user {'(' + ', '.join(str(x) for x in sorted(allowed)) + ')' if allowed else '(KOSONG — mode fail-closed)'}")
+        print(f"TELEGRAM_CHAT_ID    : {chat_id or '(kosong)'}")
+        print(f"Voice reply mode    : {vr}")
+        if not token_set or not allowed:
+            print("\nSetup singkat:")
+            print("  1. Buat bot di Telegram via @BotFather (/newbot)")
+            print("  2. Isi TELEGRAM_BOT_TOKEN=... di configs/stive/.env.local")
+            print("  3. Jalankan: ./scripts/stive_hybrid.sh telegram start")
+            print("  4. Kirim /myid ke bot, lalu isi TELEGRAM_ALLOWED_USER_IDS & TELEGRAM_CHAT_ID")
+        return 0
+
+    if action == "test-send":
+        msg = " ".join(args.text).strip() or "Halo Bos! Ini pesan tes dari ANDY di MacBook."
+        ok, info = send_telegram_push(msg)
+        print(f"✅ {info}" if ok else f"Error: {info}", file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
+
+    if action == "start":
+        bridge = AndyTelegramBridge(
+            repo_dir=_repo_dir(),
+            default_voice_reply=getattr(args, "voice_reply", None),
+        )
+        return bridge.run_polling()
+
+    print(f"Error: aksi telegram tidak dikenal: {action!r}.", file=sys.stderr)
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="andy",
@@ -2209,6 +2486,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_warm = sub.add_parser("warmup-stt", help="Unduh dan cache model STT faster-whisper lebih dulu")
     p_warm.add_argument("--model", default=None, help="Ukuran model: large-v3-turbo (default) | small | medium")
     p_warm.set_defaults(func=_cmd_warmup_stt)
+
+    p_ultron = sub.add_parser("ultron", help="Ultron Layer: morning briefing, watchdog sistem, dan daemon")
+    p_ultron.add_argument(
+        "action",
+        nargs="?",
+        default="briefing",
+        choices=("briefing", "check", "start", "stop", "off", "status"),
+    )
+    p_ultron.add_argument("--city", default=None, help="Kota default cuaca (misal: Jakarta, Bandung, Tokyo)")
+    p_ultron.add_argument("--interval", type=int, default=None, help="Interval watchdog dalam menit (default: 15)")
+    p_ultron.add_argument("--no-news", action="store_true", help="Lewati berita utama pada briefing")
+    p_ultron.add_argument("--fetch", action="store_true", help="Jalankan git fetch upstream saat cek update")
+    p_ultron.add_argument("--ai", action="store_true", help="Rangkum briefing dengan LLM gaya Jarvis")
+    p_ultron.add_argument("--once-daily", action="store_true", help="Lewati jika briefing hari ini sudah dijalankan")
+    p_ultron.add_argument("--notify", action="store_true", help="Kirim notifikasi macOS")
+    p_ultron.add_argument("--telegram", action="store_true", help="Kirim briefing/alert ke Telegram")
+    p_ultron.add_argument("--speak", action="store_true", help="Bacakan briefing/alert dengan TTS")
+    p_ultron.add_argument("--face-auth", action="store_true", help="Verifikasi wajah dulu sebelum briefing")
+    p_ultron.add_argument("--tts-backend", default=None, help="auto | edge | classai | piper | say")
+    p_ultron.set_defaults(func=_cmd_ultron)
+
+    p_tg = sub.add_parser("telegram", help="Telegram Bot Bridge (chat & voice note dari HP)")
+    p_tg.add_argument("action", nargs="?", default="status", choices=("status", "start", "test-send"))
+    p_tg.add_argument("--voice-reply", default=None, choices=("auto", "always", "off"))
+    p_tg.add_argument("text", nargs="*", help="Pesan untuk subcommand test-send")
+    p_tg.set_defaults(func=_cmd_telegram)
 
     return parser
 

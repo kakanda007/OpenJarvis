@@ -7,7 +7,7 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 
 ---
 
-## Fitur Aktif (Fase 0 – 4)
+## Fitur Aktif (Fase 0 – 5)
 
 ### 1. 3-Tier Hybrid Routing (`auto` / `ollama` / `classai`)
 - **Tier 0 — Deterministik Lokal (0 token, ~1–170 ms):** waktu & tanggal, jam dunia 20+ kota (Sydney, Tokyo, London, dll.), status baterai/RAM/disk MacBook, IP lokal, kontrol volume, buka aplikasi macOS (`apple music`, Finder, dll.), status Git, serta perintah memori & profil.
@@ -38,6 +38,10 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 - **Hands-free tanpa `[Enter]`:** standby ringan berbasis energi (RMS); `faster-whisper` hanya dipanggil saat ada suara.
 - **Kontrol penuh start/stop/pause/resume/off:** lewat CLI (`listen start|pause|resume|stop|off|status`), slash command (`/stop`, `/pause`, `/start`, `/exit`), maupun suara (*"stop listening"*, *"berhenti dengar"*, *"hey andy exit"*). Mikrofon macOS benar-benar dilepas saat *paused*.
 - **Streaming TTS per kalimat:** mulai berbicara sejak kalimat pertama selesai di-stream LLM (`SentenceChunker` aman untuk angka `26.4°C`, `Rp18.420`, versi `3.15.3`).
+
+### 7. *Ultron Layer* + Telegram Bot Bridge (Fase 5)
+- **Briefing & Watchdog Proaktif (`ultron`):** merangkum cuaca lokal (Open-Meteo), berita utama, memori aktif, baterai/RAM/SSD, Ollama, dan update `upstream/main` — terjadwal via cron (`ULTRON_BRIEFING_CRON`) dengan notifikasi macOS & push Telegram.
+- **Telegram Bot Bridge (`telegram`):** chat teks maupun **voice note** ke ANDY dari HP (`python-telegram-bot` + `faster-whisper`), terkunci *fail-closed* ke `TELEGRAM_ALLOWED_USER_IDS`.
 
 ---
 
@@ -122,11 +126,12 @@ ollama pull qwen2.5:3b
 ./scripts/stive_hybrid.sh face enroll "Stive" --append
 ./scripts/stive_hybrid.sh face verify --speak
 
-# Web search real-time (gratis via ddgs, tanpa API key)
-./scripts/stive_hybrid.sh search "rilis Python 3.13 terbaru"
-./scripts/stive_hybrid.sh search --news "teknologi AI Indonesia"
-./scripts/stive_hybrid.sh search --raw --max 3 "OpenJarvis Stanford"
-./scripts/stive_hybrid.sh ask "cuaca di Jakarta hari ini"
+# Ultron Layer (briefing, watchdog, daemon) & Telegram Bot
+./scripts/stive_hybrid.sh ultron check
+./scripts/stive_hybrid.sh ultron briefing --speak --notify
+./scripts/stive_hybrid.sh ultron start --notify --telegram
+./scripts/stive_hybrid.sh telegram status
+./scripts/stive_hybrid.sh telegram start
 ```
 
 > **Catatan singkat:** Di dalam `chat`/`voice`/`listen`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang id|auto|en|ja|jv`, `/lang default <bahasa>`, `/speak on|off`, `/stream on|off`, `/tts auto|edge|classai|piper`, `/search <kata>`, `/web auto|off`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/stop`, `/start`, `/exit`.
@@ -142,10 +147,10 @@ ollama pull qwen2.5:3b
 - [Fase 3.2 — Face Recognition Lokal Offline](docs/STIVE_PHASE3_FACE.md)
 - [Fase 3.3 — Hybrid Web Search (`ddgs`)](docs/STIVE_PHASE3_SEARCH.md)
 - [Fase 4 — Wake Word ("Hey Andy") & Streaming TTS](docs/STIVE_PHASE4_WAKE_STREAM.md)
+- [Fase 5 — Ultron Layer & Telegram Bot Bridge](docs/STIVE_PHASE5_ULTRON_TELEGRAM.md)
 
 ### Roadmap Berikutnya
 - Aksi produktivitas macOS (clipboard, Apple Notes/Reminders/Calendar) + MCP.
-- Morning briefing & automasi proaktif (*Ultron Layer*) + Telegram Bot.
 
 ---
 
