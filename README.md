@@ -1,3 +1,139 @@
+# ANDY — *Assistant Neural Digital Yourself* (Fork OpenJarvis · Branch `stive`)
+
+Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, loyal, sigap, sedikit *dry wit*) yang berjalan **hybrid (deterministik lokal + LLM lokal + LLM cloud)**, berfokus pada **Bahasa Indonesia** serta mendukung **English, 日本語, dan Basa Jawa**, diuji pada **MacBook Pro Apple M1 (16 GB RAM)**.
+
+> **Branch aktif:** [`stive`](https://github.com/kakanda007/OpenJarvis/tree/stive)  
+> Branch `main` dijaga bersih mengikuti `upstream/main` (`open-jarvis/OpenJarvis`) agar pembaruan upstream mudah dipantau dan digabungkan.
+
+---
+
+## Fitur Aktif (Fase 0 – 3.2)
+
+### 1. 3-Tier Hybrid Routing (`auto` / `ollama` / `classai`)
+- **Tier 0 — Deterministik Lokal (0 token, ~1–170 ms):** waktu & tanggal, jam dunia 20+ kota (Sydney, Tokyo, London, dll.), status baterai/RAM/disk MacBook, IP lokal, kontrol volume, buka aplikasi macOS (`apple music`, Finder, dll.), status Git, serta perintah memori & profil.
+- **Tier 1 — LLM Lokal (Ollama `qwen2.5:3b`):** percakapan ringan, privasi penuh, tanpa biaya API.
+- **Tier 2 — LLM Cloud (ClassAI Router `https://router.classai.id/v1`):** tugas berat/reasoning lewat endpoint OpenAI-compatible dengan parameter `CLASSAI_API_KEY` dan `CLASSAI_MODEL` (default: `claude-sonnet-5.5`).
+
+### 2. Suara Pria 4 Bahasa (`id`, `en`, `ja`, `jv` / Basa Jawa)
+- **STT lokal (offline):** `faster-whisper/small` (`int8`, ~1.5–2.1 dtk warm).
+- **Opsi 1 TTS Gratis (`edge-tts`):** suara pria `id-ID-ArdiNeural` (ID), `en-GB-RyanNeural` (EN), `ja-JP-KeitaNeural` (JA), `jv-ID-DimasNeural` (Jawa).
+- **Opsi 2 TTS (`classai`):** via `POST /v1/audio/speech` — mendukung `elevenlabs-v4-turbo` (termasuk **Basa Jawa**) dan `openai-tts-mini` (`onyx`, hemat kredit). Cek katalog suara gratis lewat `./scripts/stive_hybrid.sh voices`.
+- **Male-Only Voice Lock & Telemetry:** memblokir fallback suara perempuan (macOS `Damayanti`/`Kyoko` dan Piper ID perempuan) serta menampilkan waktu `loading TTS`, `ketik→speak`, dan durasi audio.
+
+### 3. Memori Jangka Panjang Lokal (Fase 3.1)
+- Disimpan **100% lokal di luar Git** (`~/.openjarvis/`): `USER.md` (profil pengguna), `MEMORY.md` (fakta jangka panjang), dan `andy_memory.db` (indeks **SQLite FTS5**).
+- Otomatis di-inject ke konteks chat lintas sesi dengan perintah alami (`ingat bahwa ...`, `remember ...`, dll.) maupun slash command (`/remember`, `/memory`, `/forget`, `/profile`).
+
+### 4. Face Recognition Lokal Offline (Fase 3.2)
+- Menggunakan **OpenCV `YuNet` + `SFace`** (~370–426 ms per verifikasi di Apple M1).
+- Hanya menyimpan vektor embedding 128-D di `~/.openjarvis/faces/embeddings.json` (bukan foto mentah).
+- Mendukung multi-sampel `--append` (misalnya wajah tanpa kacamata + pakai kacamata) dan flag `--face-auth` saat memulai `chat` atau `voice`.
+
+---
+
+## Arsitektur Singkat
+
+```text
+Input (Ketik / Push-to-Talk STT faster-whisper)
+   │
+   ├── [opsional] --face-auth (YuNet + SFace lokal)
+   │
+   ▼
+ANDY Hybrid Router (src/openjarvis/stive/router.py)
+   ├── Tier 0: Perintah deterministik macOS / jam dunia / memori (0 token)
+   ├── Tier 1: Ollama lokal (qwen2.5:3b) — privat & cepat
+   └── Tier 2: ClassAI Router (claude-sonnet-5.5) — reasoning kompleks
+   │        └─ Konteks otomatis: persona ANDY + USER.md + MEMORY.md/FTS5
+   ▼
+Output (Teks + TTS pria: edge-tts gratis / ClassAI ElevenLabs v4 / OpenAI onyx)
+```
+
+---
+
+## Quick Start (MacBook Apple Silicon)
+
+```bash
+# 1. Pasang environment Python 3.12 (core)
+uv sync --python 3.12 --no-default-groups
+
+# 2. Pasang modul suara & pengenalan wajah (opsional sesuai kebutuhan)
+./scripts/stive_hybrid.sh install-voice
+./scripts/stive_hybrid.sh install-face
+
+# 3. Siapkan konfigurasi lokal (TIDAK di-commit ke Git)
+cp configs/stive/.env.example configs/stive/.env.local
+# Isi CLASSAI_API_KEY & pilih CLASSAI_MODEL di configs/stive/.env.local
+./scripts/stive_hybrid.sh init
+
+# 4. Unduh model lokal (Ollama + Whisper + YuNet/SFace)
+ollama pull qwen2.5:3b
+./scripts/stive_hybrid.sh warmup-stt
+./scripts/stive_hybrid.sh face warmup
+```
+
+### Perintah Harian
+
+```bash
+# Cek status sistem, model, TTS, dan estimasi latency
+./scripts/stive_hybrid.sh status
+
+# Tanya sekali / chat interaktif (dengan atau tanpa suara & verifikasi wajah)
+./scripts/stive_hybrid.sh ask "buka apple music"
+./scripts/stive_hybrid.sh ask --speak "kalo di sydney jam berapa ya"
+./scripts/stive_hybrid.sh chat --speak --face-auth
+
+# Mode suara Push-to-Talk (ID / EN / JA / JV)
+./scripts/stive_hybrid.sh voice --face-auth
+
+# Tes TTS & lihat daftar suara ClassAI Router (gratis)
+./scripts/stive_hybrid.sh speak --tts-backend edge --lang id "Halo Bos, ANDY siap membantu."
+./scripts/stive_hybrid.sh speak --tts-backend edge --lang jv "Sugeng enjang Bos, kula ANDY."
+./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model elevenlabs-v4-turbo --lang id "Halo Bos."
+./scripts/stive_hybrid.sh voices --model elevenlabs-v4 --gender pria
+
+# Kelola profil & memori lokal
+./scripts/stive_hybrid.sh profile set Nama "Stive"
+./scripts/stive_hybrid.sh profile show
+./scripts/stive_hybrid.sh memory list
+./scripts/stive_hybrid.sh memory search ANDY
+
+# Daftar & verifikasi wajah (tambahkan --append saat memakai kacamata)
+./scripts/stive_hybrid.sh face enroll "Stive"
+./scripts/stive_hybrid.sh face enroll "Stive" --append
+./scripts/stive_hybrid.sh face verify --speak
+```
+
+> **Catatan singkat:** Di dalam `chat`/`voice`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang auto|id|en|ja|jv`, `/speak on|off`, `/tts auto|edge|classai|piper`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/exit`.
+
+---
+
+## Dokumentasi Detail (Branch `stive`)
+
+- [Fase 0 — Rencana & Setup Hybrid ClassAI](docs/STIVE_PHASE0_PLAN.md)
+- [Fase 1 — Persona ANDY & 3-Tier Router](docs/STIVE_PHASE1_ANDY.md)
+- [Fase 2 — Voice (STT/TTS) Multi-Bahasa](docs/STIVE_PHASE2_VOICE.md)
+- [Fase 3.1 — Memori Jangka Panjang Lokal](docs/STIVE_PHASE3_MEMORY.md)
+- [Fase 3.2 — Face Recognition Lokal Offline](docs/STIVE_PHASE3_FACE.md)
+
+### Roadmap Berikutnya
+- Web search lokal + integrasi MCP (kalender/catatan/riset).
+- Wake word hands-free (*"Hey Andy"*).
+- Morning briefing & automasi proaktif (*Ultron Layer*).
+
+---
+
+## Sinkronisasi dengan Upstream `open-jarvis/OpenJarvis`
+
+```bash
+git fetch upstream
+git log HEAD..upstream/main --oneline
+git checkout stive && git merge upstream/main
+```
+
+---
+
+## README Asli OpenJarvis (Upstream)
+
 <div align="center">
   <img alt="OpenJarvis" src="assets/OpenJarvis_Horizontal_Logo.png" width="400">
 
