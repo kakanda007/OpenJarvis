@@ -25,6 +25,12 @@ from openjarvis.stive.commands import match_command
 from openjarvis.stive.face import AndyFaceEngine
 from openjarvis.stive.memory import AndyMemoryStore
 from openjarvis.stive.router import HybridRouter, RouteDecision, strip_route_prefix
+from openjarvis.stive.search import (
+    AndyWebSearch,
+    SearchIntent,
+    detect_search_intent,
+    strip_search_prefix,
+)
 from openjarvis.stive.voice import (
     DEFAULT_LANGUAGE,
     LANGUAGE_CHOICES,
@@ -126,6 +132,7 @@ def _build_system_prompt(
     *,
     query: str = "",
     memory_store: AndyMemoryStore | None = None,
+    extra_context: str = "",
 ) -> str:
     cfg = load_config()
     store = memory_store or AndyMemoryStore()
@@ -144,11 +151,13 @@ def _build_system_prompt(
         "dengan karakter seperti Jarvis. Jawab dalam bahasa pengguna (Indonesia, English, 日本語, atau Basa Jawa)."
     )
     recalled = store.retrieve_context(query, limit=5) if query else ""
+    context_parts = [part.strip() for part in (recalled, extra_context) if part and part.strip()]
+    combined_context = "\n\n".join(context_parts)
     builder = SystemPromptBuilder(
         agent_template=template,
         memory_files_config=cfg.memory_files,
         system_prompt_config=cfg.system_prompt,
-        session_context=recalled or None,
+        session_context=combined_context or None,
     )
     base = builder.build()
     lang = (preferred_lang or "auto").strip().lower()
@@ -477,6 +486,43 @@ def _handle_chat_slash_command(
         updated = store.set_profile_field(key, val)
         return (True, mode, model_override, lang, speak_enabled, f"Profil diperbarui: {updated}")
 
+    if user_input == "/web" or user_input.startswith("/web "):
+        parts = user_input.split(None, 1)
+        arg = parts[1].strip().lower() if len(parts) > 1 else ""
+        if not arg:
+            current = os.environ.get("ANDY_WEB_SEARCH", "auto").strip().lower()
+            state = "off" if current in ("off", "false", "0", "mati") else "auto"
+            return (
+                True,
+                mode,
+                model_override,
+                lang,
+                speak_enabled,
+                f"Web search otomatis: '{state}'. Pilihan: /web auto | off, atau cari langsung dengan '/search <kata kunci>'.",
+            )
+        if arg in ("on", "auto", "aktif", "true", "1"):
+            os.environ["ANDY_WEB_SEARCH"] = "auto"
+            return (
+                True,
+                mode,
+                model_override,
+                lang,
+                speak_enabled,
+                "Web search otomatis diaktifkan (auto).",
+            )
+        if arg in ("off", "mati", "false", "0"):
+            os.environ["ANDY_WEB_SEARCH"] = "off"
+            return (
+                True,
+                mode,
+                model_override,
+                lang,
+                speak_enabled,
+                "Web search otomatis dinonaktifkan (off). Gunakan '/search <kata>' atau '@web <kata>' bila ingin mencari.",
+            )
+        # Other arguments after "/web <query>" are handled as forced searches in chat/voice loop.
+        return (False, mode, model_override, lang, speak_enabled, None)
+
     return (False, mode, model_override, lang, speak_enabled, None)
 
 
@@ -538,6 +584,11 @@ def _cmd_status(_args: argparse.Namespace) -> int:
         f"Face ID lokal: cv2={face_stat['cv2']} | YuNet={'OK' if face_stat['yunet_ready'] else 'MISSING'} | "
         f"SFace={'OK' if face_stat['sface_ready'] else 'MISSING'} | "
         f"profil={face_stat['enrolled_count']} ({face_stat['total_samples']} sampel, thr={face_stat['threshold']:.2f})"
+    )
+    web_stat = AndyWebSearch().status()
+    print(
+        f"Web Search   : mode={web_stat['mode']} | ddgs={web_stat['ddgs']} | "
+        f"max={web_stat['max_results']} | region={web_stat['region']}"
     )
     print("-" * 56)
     print("Estimasi Latency (Apple M1 16 GB):")
@@ -627,21 +678,81 @@ def _cmd_lang(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_web_mode(args: argparse.Namespace) -> str:
+    if getattr(args, "no_web", False):
+        return "off"
+    if getattr(args, "web", False):
+        return "force"
+    raw = os.environ.get("ANDY_WEB_SEARCH", "auto").strip().lower()
+    return "off" if raw in ("off", "false", "0", "mati") else "auto"
+
+
+_VOICE_EXIT_PHRASES = frozenset(
+    {
+        "exit",
+        "quit",
+        "keluar",
+        "selesai",
+        "berhenti",
+        "stop andy",
+        "bye andy",
+        "sampai jumpa",
+    }
+)
+
+
+def _is_voice_exit_phrase(text: str) -> bool:
+    normalized = (text or "").strip().strip(".,!?。！？").strip().lower()
+    return normalized in _VOICE_EXIT_PHRASES
+
+
+def _extract_forced_search_query(user_input: str) -> Optional[str]:
+    if user_input.startswith("/search "):
+        return user_input.split(None, 1)[1].strip() or None
+    if user_input.startswith("/web "):
+        arg = user_input.split(None, 1)[1].strip()
+        if arg.lower() not in ("", "on", "auto", "aktif", "true", "1", "off", "mati", "false", "0"):
+            return arg
+    return None
+
+
 def _cmd_route(args: argparse.Namespace) -> int:
     query = " ".join(args.prompt).strip()
     router = _make_router(enable_deterministic=not args.no_deterministic)
     lang_pref = _resolve_active_lang(args.lang)
     lang = detect_language(query, preferred=lang_pref)
+    web_mode = _resolve_web_mode(args)
+    clean_for_intent = strip_route_prefix(query)
+    if web_mode == "force":
+        web_intent = SearchIntent(
+            should_search=True,
+            clean_query=strip_search_prefix(clean_for_intent),
+            explicit=True,
+            reason="flag --web",
+        )
+    else:
+        web_intent = detect_search_intent(clean_for_intent, auto_enabled=(web_mode == "auto"))
+
+    allow_det = not args.no_deterministic and web_mode != "force" and not web_intent.explicit
     decision = router.decide(
         query,
         engine_override=args.engine,
         model_override=args.model,
-        allow_deterministic=not args.no_deterministic,
+        allow_deterministic=allow_det,
     )
     print(f"Tier   : {decision.tier}")
     print(f"Engine : {decision.engine}")
     print(f"Model  : {decision.model}")
     print(f"Bahasa : {lang}")
+    if decision.tier == "deterministic":
+        print("Web    : tidak (perintah lokal 0 token)")
+    elif web_intent.should_search:
+        kind = "explicit" if web_intent.explicit else "auto"
+        tl = f", timelimit={web_intent.timelimit}" if web_intent.timelimit else ""
+        print(f"Web    : YA ({kind}, mode={web_intent.mode}{tl}, {web_intent.reason})")
+    else:
+        reason = f" ({web_intent.reason})" if web_intent.reason else ""
+        print(f"Web    : tidak{reason}")
     print(f"Skor   : {decision.complexity_score:.2f}")
     print(f"Alasan : {decision.reason}")
     return 0
@@ -662,12 +773,32 @@ def _process_single_turn(
     tts_voice_override: Optional[str] = None,
     history: Optional[List[Message]] = None,
     prefix_output: str = "",
+    web_mode: str = "auto",
+    web_search_mode: Optional[str] = None,
+    web_max_results: Optional[int] = None,
+    web_region: Optional[str] = None,
+    web_timelimit: Optional[str] = None,
+    search_engine: Optional[AndyWebSearch] = None,
 ) -> int:
+    clean_query = strip_route_prefix(query)
+    if web_mode == "force":
+        intent = SearchIntent(
+            should_search=True,
+            clean_query=strip_search_prefix(clean_query),
+            mode=web_search_mode or "text",
+            timelimit=web_timelimit,
+            explicit=True,
+            reason="pencarian web paksa",
+        )
+    else:
+        intent = detect_search_intent(clean_query, auto_enabled=(web_mode == "auto"))
+
+    allow_det = not no_deterministic and web_mode != "force" and not intent.explicit
     decision = router.decide(
         query,
         engine_override=mode if mode not in (None, "", "auto") else None,
         model_override=model_override,
-        allow_deterministic=not no_deterministic,
+        allow_deterministic=allow_det,
     )
     tz = os.environ.get("JARVIS_TIMEZONE", "Asia/Jakarta")
 
@@ -697,24 +828,49 @@ def _process_single_turn(
                 )
             return 0
 
-    clean_query = strip_route_prefix(query)
-    reply_lang = detect_language(clean_query, preferred=lang_pref)
+    llm_query = intent.clean_query or clean_query
+    reply_lang = detect_language(llm_query, preferred=lang_pref)
+
+    engine = search_engine or AndyWebSearch(max_results=web_max_results, region=web_region)
+    web_res = None
+    web_context = ""
+    if intent.should_search:
+        s_mode = web_search_mode or intent.mode
+        s_tl = web_timelimit if web_timelimit is not None else intent.timelimit
+        web_res = engine.search(
+            llm_query,
+            mode=s_mode,
+            max_results=web_max_results,
+            language=reply_lang,
+            region=web_region,
+            timelimit=s_tl,
+        )
+        if not quiet_badge:
+            if web_res.error:
+                print(f"[WEB warning · {web_res.backend}/{web_res.mode} · {web_res.error}]", file=sys.stderr)
+            else:
+                print(
+                    f"[WEB · {web_res.backend}/{web_res.mode} · {len(web_res.results)} hasil · "
+                    f"{web_res.latency_ms:.0f} ms]"
+                )
+        if web_res.results:
+            web_context = engine.format_for_prompt(web_res)
 
     if history is not None:
         if history and history[0].role == Role.SYSTEM:
             history[0] = Message(
                 role=Role.SYSTEM,
-                content=_build_system_prompt(lang_pref, query=clean_query),
+                content=_build_system_prompt(lang_pref, query=llm_query, extra_context=web_context),
             )
-        history.append(Message(role=Role.USER, content=clean_query))
+        history.append(Message(role=Role.USER, content=llm_query))
         msgs: Sequence[Message] = history
     else:
         msgs = [
             Message(
                 role=Role.SYSTEM,
-                content=_build_system_prompt(lang_pref, query=clean_query),
+                content=_build_system_prompt(lang_pref, query=llm_query, extra_context=web_context),
             ),
-            Message(role=Role.USER, content=clean_query),
+            Message(role=Role.USER, content=llm_query),
         ]
 
     try:
@@ -731,6 +887,10 @@ def _process_single_turn(
     if not quiet_badge:
         print(_format_badge(decision, elapsed_ms))
     print(f"{prefix_output}{answer}")
+    if web_res and web_res.results and not quiet_badge:
+        footer = engine.format_sources_footer(web_res)
+        if footer:
+            print(footer)
     if speak_enabled:
         _speak_safely(
             tts,
@@ -764,6 +924,59 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         quiet_badge=bool(args.quiet_badge),
         tts_model_override=args.tts_model,
         tts_voice_override=args.tts_voice,
+        web_mode=_resolve_web_mode(args),
+    )
+
+
+def _cmd_search(args: argparse.Namespace) -> int:
+    query = " ".join(args.query).strip()
+    if not query:
+        print("Error: kata kunci pencarian kosong.", file=sys.stderr)
+        return 1
+    lang_pref = _resolve_active_lang(args.lang)
+    s_mode = "news" if args.news else "text"
+    engine = AndyWebSearch(max_results=args.max, region=args.region)
+
+    if args.raw:
+        res = engine.search(
+            query,
+            mode=s_mode,
+            max_results=args.max,
+            language=lang_pref,
+            region=args.region,
+            timelimit=args.timelimit,
+        )
+        if not args.quiet_badge:
+            if res.error:
+                print(f"[WEB warning · {res.backend}/{res.mode} · {res.latency_ms:.0f} ms]", file=sys.stderr)
+            else:
+                print(
+                    f"[WEB · {res.backend}/{res.mode} · {len(res.results)} hasil · "
+                    f"region={res.region} · {res.latency_ms:.0f} ms]"
+                )
+        print(engine.format_raw_display(res))
+        return 1 if res.error else 0
+
+    router = _make_router(enable_deterministic=False)
+    tts = TrilingualTTS(backend=args.tts_backend)
+    return _process_single_turn(
+        query,
+        router=router,
+        tts=tts,
+        mode=args.engine,
+        model_override=args.model,
+        lang_pref=lang_pref,
+        speak_enabled=bool(args.speak),
+        no_deterministic=True,
+        quiet_badge=bool(args.quiet_badge),
+        tts_model_override=args.tts_model,
+        tts_voice_override=args.tts_voice,
+        web_mode="force",
+        web_search_mode=s_mode,
+        web_max_results=args.max,
+        web_region=args.region,
+        web_timelimit=args.timelimit,
+        search_engine=engine,
     )
 
 
@@ -1092,7 +1305,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
     print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
     print("  '/mode auto|ollama|classai', '/model <nama-model>' ('/model reset'),")
     print("  '/lang id|auto|en|ja|jv', '/lang default <bahasa>', '/speak on|off', '/tts auto|edge|classai|piper',")
-    print("  '/remember <fakta>', '/memory [kata]', '/forget <id>', '/profile [Field: Nilai]'.")
+    print("  '/search <kata>', '/web auto|off', '/remember <fakta>', '/memory [kata]', '/forget <id>', '/profile [Field: Nilai]'.")
     print(
         f"Mode aktif: {mode} | bahasa: {lang_pref} ({language_label(lang_pref)}) | suara: {'ON' if speak_enabled else 'OFF'} | "
         f"lokal: {router.local_model} | cloud: {router.cloud_model}"
@@ -1133,6 +1346,24 @@ def _cmd_chat(args: argparse.Namespace) -> int:
                 print(f"ANDY > {reply}")
             continue
 
+        forced_q = _extract_forced_search_query(user_input)
+        if forced_q:
+            _process_single_turn(
+                forced_q,
+                router=router,
+                tts=tts,
+                mode=mode,
+                model_override=model_override,
+                lang_pref=lang_pref,
+                speak_enabled=speak_enabled,
+                no_deterministic=True,
+                quiet_badge=bool(args.quiet_badge),
+                history=history,
+                prefix_output="ANDY > ",
+                web_mode="force",
+            )
+            continue
+
         _process_single_turn(
             user_input,
             router=router,
@@ -1145,6 +1376,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
             quiet_badge=bool(args.quiet_badge),
             history=history,
             prefix_output="ANDY > ",
+            web_mode=_resolve_web_mode(args),
         )
 
 
@@ -1171,7 +1403,7 @@ def _cmd_voice(args: argparse.Namespace) -> int:
     print("ANDY Voice Mode (ID · EN · JA · JV) — Push-to-Talk")
     print("=" * 56)
     print("Tekan [Enter] untuk mulai bicara (berhenti otomatis saat hening),")
-    print("atau ketik teks / slash command ('/lang id|auto|en|ja|jv', '/lang default <bahasa>', '/mode ...', '/exit').")
+    print("atau ketik teks / slash command ('/lang id|auto|en|ja|jv', '/search <kata>', '/web auto|off', '/exit').")
     print(f"STT: faster-whisper/{stt.model_size} | bahasa: {lang_pref} ({language_label(lang_pref)}) | mode: {mode}")
     print("-" * 56)
     print(f"⏳ Menyiapkan model STT faster-whisper/{stt.model_size} (unduh hanya pertama kali)...")
@@ -1218,6 +1450,23 @@ def _cmd_voice(args: argparse.Namespace) -> int:
                 if reply:
                     print(f"ANDY > {reply}")
                 continue
+            forced_q = _extract_forced_search_query(typed)
+            if forced_q:
+                _process_single_turn(
+                    forced_q,
+                    router=router,
+                    tts=tts,
+                    mode=mode,
+                    model_override=model_override,
+                    lang_pref=lang_pref,
+                    speak_enabled=True,
+                    no_deterministic=True,
+                    quiet_badge=bool(args.quiet_badge),
+                    history=history,
+                    prefix_output="ANDY > ",
+                    web_mode="force",
+                )
+                continue
             _process_single_turn(
                 typed,
                 router=router,
@@ -1230,6 +1479,7 @@ def _cmd_voice(args: argparse.Namespace) -> int:
                 quiet_badge=bool(args.quiet_badge),
                 history=history,
                 prefix_output="ANDY > ",
+                web_mode=_resolve_web_mode(args),
             )
             continue
 
@@ -1257,6 +1507,9 @@ def _cmd_voice(args: argparse.Namespace) -> int:
             continue
 
         print(f"Anda [{res.language} · {stt_ms:.0f} ms] > {res.text}")
+        if _is_voice_exit_phrase(res.text):
+            print("ANDY > Sampai jumpa, Bos.")
+            return 0
         effective_lang = lang_pref if lang_pref in SUPPORTED_LANGUAGES else res.language
         _process_single_turn(
             res.text,
@@ -1270,6 +1523,7 @@ def _cmd_voice(args: argparse.Namespace) -> int:
             quiet_badge=bool(args.quiet_badge),
             history=history,
             prefix_output="ANDY > ",
+            web_mode=_resolve_web_mode(args),
         )
 
 
@@ -1296,6 +1550,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--tts-model", default=None, help="Model TTS ClassAI (misal: elevenlabs-v4-turbo)")
         p.add_argument("--tts-voice", default=None, help="Voice ID TTS override")
         p.add_argument("--speak", action="store_true", help="Bacakan jawaban ANDY dengan TTS")
+        p.add_argument("--web", action="store_true", help="Paksa aktifkan pencarian web untuk perintah ini")
+        p.add_argument("--no-web", action="store_true", help="Nonaktifkan pencarian web untuk perintah ini")
         p.add_argument("--no-deterministic", action="store_true", help="Lewati router perintah cepat")
         p.add_argument("--quiet-badge", action="store_true", help="Sembunyikan badge tier/model")
 
@@ -1308,6 +1564,16 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(p_ask)
     p_ask.add_argument("prompt", nargs="+", help="Teks perintah atau pertanyaan")
     p_ask.set_defaults(func=_cmd_ask)
+
+    p_search = sub.add_parser("search", help="Cari info web/berita terkini dengan ddgs lalu rangkum")
+    _add_common(p_search)
+    p_search.add_argument("--news", action="store_true", help="Cari mode berita (ddgs news)")
+    p_search.add_argument("--max", type=int, default=None, help="Jumlah maksimal hasil (1-10)")
+    p_search.add_argument("--region", default=None, help="Kode region DDGS (misal: id-id, wt-wt, jp-jp)")
+    p_search.add_argument("--timelimit", choices=("d", "w", "m", "y"), default=None, help="Filter waktu hasil")
+    p_search.add_argument("--raw", action="store_true", help="Tampilkan hasil pencarian mentah (0 token LLM)")
+    p_search.add_argument("query", nargs="+", help="Kata kunci pencarian")
+    p_search.set_defaults(func=_cmd_search)
 
     p_chat = sub.add_parser("chat", help="Mulai sesi obrolan interaktif dengan ANDY")
     _add_common(p_chat)

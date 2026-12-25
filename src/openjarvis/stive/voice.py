@@ -174,6 +174,7 @@ _PIPER_NAME_RE = re.compile(r"^([a-z]{2})_([A-Z]{2})-([a-zA-Z0-9_]+)-([a-zA-Z0-9
 
 _CODE_BLOCK_RE = re.compile(r"```.*?```", re.DOTALL)
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_BARE_URL_RE = re.compile(r"https?://\S+")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 _HEADING_RE = re.compile(r"(?m)^\s{0,3}#{1,6}\s+")
 _BULLET_RE = re.compile(r"(?m)^\s*[-*•]\s+")
@@ -309,6 +310,7 @@ def clean_text_for_tts(text: str) -> str:
     """Strip markdown syntax and code fences so spoken TTS sounds natural."""
     cleaned = _CODE_BLOCK_RE.sub(" (kode ditampilkan di layar) ", text or "")
     cleaned = _MD_LINK_RE.sub(r"\1", cleaned)
+    cleaned = _BARE_URL_RE.sub("", cleaned)
     cleaned = _INLINE_CODE_RE.sub(r"\1", cleaned)
     cleaned = _HEADING_RE.sub("", cleaned)
     cleaned = _BULLET_RE.sub("", cleaned)

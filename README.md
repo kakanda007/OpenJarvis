@@ -7,7 +7,7 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 
 ---
 
-## Fitur Aktif (Fase 0 – 3.2)
+## Fitur Aktif (Fase 0 – 3.3)
 
 ### 1. 3-Tier Hybrid Routing (`auto` / `ollama` / `classai`)
 - **Tier 0 — Deterministik Lokal (0 token, ~1–170 ms):** waktu & tanggal, jam dunia 20+ kota (Sydney, Tokyo, London, dll.), status baterai/RAM/disk MacBook, IP lokal, kontrol volume, buka aplikasi macOS (`apple music`, Finder, dll.), status Git, serta perintah memori & profil.
@@ -28,6 +28,11 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 - Menggunakan **OpenCV `YuNet` + `SFace`** (~370–426 ms per verifikasi di Apple M1).
 - Hanya menyimpan vektor embedding 128-D di `~/.openjarvis/faces/embeddings.json` (bukan foto mentah).
 - Mendukung multi-sampel `--append` (misalnya wajah tanpa kacamata + pakai kacamata) dan flag `--face-auth` saat memulai `chat` atau `voice`.
+
+### 5. Hybrid Web Search Real-Time (Fase 3.3)
+- Menggunakan **`ddgs`** (DuckDuckGo Search) yang sudah terpasang di `.venv` — **gratis & tanpa API key**.
+- Otomatis aktif untuk pertanyaan real-time (*cuaca*, *kurs*, *harga*, *berita hari ini*, *rilis terbaru*) atau paksa lewat `@web`, `search`, `--web`, dan `/search`.
+- Dilengkapi perlindungan privasi (`@local`, `pribadi`, `rahasia`, `offline` tidak pernah dikirim ke internet) serta pembersihan URL mentah pada TTS.
 
 ---
 
@@ -106,9 +111,15 @@ ollama pull qwen2.5:3b
 ./scripts/stive_hybrid.sh face enroll "Stive"
 ./scripts/stive_hybrid.sh face enroll "Stive" --append
 ./scripts/stive_hybrid.sh face verify --speak
+
+# Web search real-time (gratis via ddgs, tanpa API key)
+./scripts/stive_hybrid.sh search "rilis Python 3.13 terbaru"
+./scripts/stive_hybrid.sh search --news "teknologi AI Indonesia"
+./scripts/stive_hybrid.sh search --raw --max 3 "OpenJarvis Stanford"
+./scripts/stive_hybrid.sh ask "cuaca di Jakarta hari ini"
 ```
 
-> **Catatan singkat:** Di dalam `chat`/`voice`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang id|auto|en|ja|jv`, `/lang default <bahasa>`, `/speak on|off`, `/tts auto|edge|classai|piper`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/exit`.
+> **Catatan singkat:** Di dalam `chat`/`voice`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang id|auto|en|ja|jv`, `/lang default <bahasa>`, `/speak on|off`, `/tts auto|edge|classai|piper`, `/search <kata>`, `/web auto|off`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/exit`.
 
 ---
 
@@ -119,9 +130,10 @@ ollama pull qwen2.5:3b
 - [Fase 2 — Voice (STT/TTS) Multi-Bahasa](docs/STIVE_PHASE2_VOICE.md)
 - [Fase 3.1 — Memori Jangka Panjang Lokal](docs/STIVE_PHASE3_MEMORY.md)
 - [Fase 3.2 — Face Recognition Lokal Offline](docs/STIVE_PHASE3_FACE.md)
+- [Fase 3.3 — Hybrid Web Search (`ddgs`)](docs/STIVE_PHASE3_SEARCH.md)
 
 ### Roadmap Berikutnya
-- Web search lokal + integrasi MCP (kalender/catatan/riset).
+- Aksi produktivitas macOS (clipboard, Apple Notes/Reminders/Calendar) + MCP.
 - Wake word hands-free (*"Hey Andy"*).
 - Morning briefing & automasi proaktif (*Ultron Layer*).
 

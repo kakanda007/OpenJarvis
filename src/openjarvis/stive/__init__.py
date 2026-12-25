@@ -10,6 +10,13 @@ from openjarvis.stive.commands import CommandResult, match_command
 from openjarvis.stive.face import AndyFaceEngine, FaceMatchResult, cosine_similarity
 from openjarvis.stive.memory import AndyMemoryStore, MemoryEntry
 from openjarvis.stive.router import HybridRouter, RouteDecision
+from openjarvis.stive.search import (
+    AndyWebSearch,
+    SearchIntent,
+    SearchItem,
+    SearchResponse,
+    detect_search_intent,
+)
 from openjarvis.stive.voice import (
     TrilingualSTT,
     TrilingualTTS,
@@ -20,15 +27,20 @@ from openjarvis.stive.voice import (
 __all__ = [
     "AndyFaceEngine",
     "AndyMemoryStore",
+    "AndyWebSearch",
     "CommandResult",
     "FaceMatchResult",
     "HybridRouter",
     "MemoryEntry",
     "RouteDecision",
+    "SearchIntent",
+    "SearchItem",
+    "SearchResponse",
     "TrilingualSTT",
     "TrilingualTTS",
     "clean_text_for_tts",
     "cosine_similarity",
     "detect_language",
+    "detect_search_intent",
     "match_command",
 ]

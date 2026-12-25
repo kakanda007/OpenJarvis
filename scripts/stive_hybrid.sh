@@ -48,6 +48,9 @@ ANDY_TTS_ALLOW_FEMALE_SAY="${ANDY_TTS_ALLOW_FEMALE_SAY:-false}"
 ANDY_VAD_THRESHOLD="${ANDY_VAD_THRESHOLD:-0.015}"
 ANDY_FACE_THRESHOLD="${ANDY_FACE_THRESHOLD:-0.38}"
 ANDY_FACE_CAMERA_INDEX="${ANDY_FACE_CAMERA_INDEX:-0}"
+ANDY_WEB_SEARCH="${ANDY_WEB_SEARCH:-auto}"
+ANDY_WEB_MAX_RESULTS="${ANDY_WEB_MAX_RESULTS:-5}"
+ANDY_WEB_REGION="${ANDY_WEB_REGION:-auto}"
 CLASSAI_BASE_URL="${CLASSAI_BASE_URL:-https://router.classai.id/v1}"
 CLASSAI_API_KEY="${CLASSAI_API_KEY:-}"
 CLASSAI_MODEL="${CLASSAI_MODEL:-claude-sonnet-5.5}"
@@ -79,6 +82,9 @@ Penggunaan:
 
   ./scripts/stive_hybrid.sh ask [opsi] "pertanyaan"
       Kirim satu pertanyaan/perintah melalui ANDY Hybrid Router.
+
+  ./scripts/stive_hybrid.sh search [--news] [--raw] [--max N] [--region R] [--timelimit d|w|m|y] "kata kunci"
+      Cari info web/berita terkini (ddgs, tanpa API key) lalu rangkum atau tampilkan mentah.
 
   ./scripts/stive_hybrid.sh chat [opsi]
       Mulai sesi obrolan multi-turn interaktif dengan ANDY.
@@ -130,6 +136,13 @@ Opsi parameter:
   --gender <g>            Filter gender untuk subcommand voices (all|pria|wanita)
   --search <q>            Filter nama/ID untuk subcommand voices
   --speak                 Bacakan jawaban dengan TTS
+  --web                   Paksa aktifkan pencarian web untuk perintah ini
+  --no-web                Nonaktifkan pencarian web untuk perintah ini
+  --news                  Mode berita khusus subcommand search
+  --raw                   Tampilkan hasil pencarian mentah tanpa LLM (0 token)
+  --max <n>               Jumlah maksimal hasil pencarian (1-10)
+  --region <r>            Kode region DDGS (misal: id-id, wt-wt, jp-jp)
+  --timelimit <t>         Filter waktu pencarian: d | w | m | y
   --face-auth             Verifikasi wajah dulu sebelum masuk chat / voice
   --append                Tambahkan sampel wajah ke profil yang ada (kacamata)
   --samples <n>           Jumlah sampel kamera saat face enroll (default: 5)
@@ -166,6 +179,13 @@ GENDER_FILTER=""
 SEARCH_FILTER=""
 OUT_PATH=""
 SPEAK_FLAG=0
+WEB_FLAG=0
+NO_WEB_FLAG=0
+NEWS_FLAG=0
+RAW_FLAG=0
+WEB_MAX_OVERRIDE=""
+WEB_REGION_OVERRIDE=""
+WEB_TIMELIMIT_OVERRIDE=""
 FACE_AUTH_FLAG=0
 APPEND_FLAG=0
 SAMPLES_OVERRIDE=""
@@ -228,6 +248,34 @@ while [[ $# -gt 0 ]]; do
     --speak)
       SPEAK_FLAG=1
       shift
+      ;;
+    --web)
+      WEB_FLAG=1
+      shift
+      ;;
+    --no-web)
+      NO_WEB_FLAG=1
+      shift
+      ;;
+    --news)
+      NEWS_FLAG=1
+      shift
+      ;;
+    --raw)
+      RAW_FLAG=1
+      shift
+      ;;
+    --max)
+      WEB_MAX_OVERRIDE="$2"
+      shift 2
+      ;;
+    --region)
+      WEB_REGION_OVERRIDE="$2"
+      shift 2
+      ;;
+    --timelimit)
+      WEB_TIMELIMIT_OVERRIDE="$2"
+      shift 2
       ;;
     --face-auth)
       FACE_AUTH_FLAG=1
@@ -313,6 +361,9 @@ export ANDY_TTS_ALLOW_FEMALE_SAY
 export ANDY_VAD_THRESHOLD
 export ANDY_FACE_THRESHOLD
 export ANDY_FACE_CAMERA_INDEX
+export ANDY_WEB_SEARCH
+export ANDY_WEB_MAX_RESULTS
+export ANDY_WEB_REGION
 export CLASSAI_BASE_URL
 export CLASSAI_API_KEY
 export CLASSAI_MODEL
@@ -343,6 +394,12 @@ if [[ -n "${TTS_VOICE_OVERRIDE}" ]]; then
 fi
 if [[ "${SPEAK_FLAG}" -eq 1 ]]; then
   ANDY_FLAGS+=("--speak")
+fi
+if [[ "${WEB_FLAG}" -eq 1 ]]; then
+  ANDY_FLAGS+=("--web")
+fi
+if [[ "${NO_WEB_FLAG}" -eq 1 ]]; then
+  ANDY_FLAGS+=("--no-web")
 fi
 if [[ "${FACE_AUTH_FLAG}" -eq 1 ]]; then
   ANDY_FLAGS+=("--face-auth")
@@ -464,6 +521,25 @@ PY
     ;;
   ask)
     exec ${PY_BIN} -m openjarvis.stive.cli ask ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"} ${POSITIONAL[@]+"${POSITIONAL[@]}"}
+    ;;
+  search)
+    S_ARGS=()
+    if [[ "${NEWS_FLAG}" -eq 1 ]]; then
+      S_ARGS+=("--news")
+    fi
+    if [[ "${RAW_FLAG}" -eq 1 ]]; then
+      S_ARGS+=("--raw")
+    fi
+    if [[ -n "${WEB_MAX_OVERRIDE}" ]]; then
+      S_ARGS+=("--max" "${WEB_MAX_OVERRIDE}")
+    fi
+    if [[ -n "${WEB_REGION_OVERRIDE}" ]]; then
+      S_ARGS+=("--region" "${WEB_REGION_OVERRIDE}")
+    fi
+    if [[ -n "${WEB_TIMELIMIT_OVERRIDE}" ]]; then
+      S_ARGS+=("--timelimit" "${WEB_TIMELIMIT_OVERRIDE}")
+    fi
+    exec ${PY_BIN} -m openjarvis.stive.cli search ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"} ${S_ARGS[@]+"${S_ARGS[@]}"} ${POSITIONAL[@]+"${POSITIONAL[@]}"}
     ;;
   chat)
     exec ${PY_BIN} -m openjarvis.stive.cli chat ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"}
