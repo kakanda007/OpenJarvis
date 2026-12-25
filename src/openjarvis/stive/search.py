@@ -50,6 +50,89 @@ _EXPLICIT_SEARCH_RE = re.compile(
 
 _TEXT_FALLBACK_BACKEND = "brave,yahoo,mojeek,startpage,wikipedia"
 _NEWS_FALLBACK_BACKEND = "bing,yahoo"
+_TEXT_SINGLE_FALLBACKS = ("brave", "yahoo", "startpage")
+
+_WEATHER_KEYWORD_RE = re.compile(r"(?:\b(?:prakiraan\s+cuaca|cuaca|weather)\b|天気)", re.IGNORECASE)
+_WEATHER_CITY_RE = re.compile(
+    r"(?:(?:prakiraan\s+)?cuaca(?:\s+(?:di|kota|daerah))?\s+|weather(?:\s+(?:in|at|for))?\s+)([A-Za-z][A-Za-z\s\-]{1,40})",
+    re.IGNORECASE,
+)
+_WEATHER_TAIL_STRIP_RE = re.compile(
+    r"\s+\b(?:hari\s+ini|sekarang|besok|malam\s+ini|siang\s+ini|pagi\s+ini|sore\s+ini|"
+    r"today|now|tomorrow|tonight|ya|dong|tolong|bagaimana|gimana)\b.*$",
+    re.IGNORECASE,
+)
+
+_WMO_CODES_ID: dict[int, str] = {
+    0: "cerah",
+    1: "sebagian besar cerah",
+    2: "berawan sebagian",
+    3: "berawan",
+    45: "berkabut",
+    48: "berkabut tebal",
+    51: "gerimis ringan",
+    53: "gerimis sedang",
+    55: "gerimis lebat",
+    56: "gerimis beku ringan",
+    57: "gerimis beku lebat",
+    61: "hujan ringan",
+    63: "hujan sedang",
+    65: "hujan lebat",
+    66: "hujan beku ringan",
+    67: "hujan beku lebat",
+    71: "salju ringan",
+    73: "salju sedang",
+    75: "salju lebat",
+    77: "butiran salju",
+    80: "hujan lokal ringan",
+    81: "hujan lokal sedang",
+    82: "hujan lokal deras",
+    85: "hujan salju ringan",
+    86: "hujan salju lebat",
+    95: "hujan petir",
+    96: "hujan petir disertai es ringan",
+    99: "hujan petir disertai es lebat",
+}
+
+_WMO_CODES_EN: dict[int, str] = {
+    0: "clear sky",
+    1: "mainly clear",
+    2: "partly cloudy",
+    3: "overcast",
+    45: "foggy",
+    48: "dense fog",
+    51: "light drizzle",
+    53: "moderate drizzle",
+    55: "dense drizzle",
+    61: "light rain",
+    63: "moderate rain",
+    65: "heavy rain",
+    71: "light snow",
+    73: "moderate snow",
+    75: "heavy snow",
+    80: "light rain showers",
+    81: "moderate rain showers",
+    82: "heavy rain showers",
+    95: "thunderstorm",
+    96: "thunderstorm with light hail",
+    99: "thunderstorm with heavy hail",
+}
+
+
+def extract_weather_city(query: str) -> Optional[str]:
+    """Extract city name from a weather query, or default city if unspecified."""
+    raw = (query or "").strip()
+    if not raw or not _WEATHER_KEYWORD_RE.search(raw):
+        return None
+    m = _WEATHER_CITY_RE.search(raw)
+    if m:
+        candidate = _WEATHER_TAIL_STRIP_RE.sub("", m.group(1)).strip(" ?!.,")
+        if candidate and candidate.lower() not in (
+            "hari ini", "sekarang", "besok", "today", "now", "tomorrow", "bagaimana", "gimana",
+        ):
+            return candidate
+    default_city = os.environ.get("ANDY_DEFAULT_CITY", "Jakarta").strip()
+    return default_city or "Jakarta"
 
 _IMPLICIT_SEARCH_RE = re.compile(
     r"(?:"
@@ -253,7 +336,7 @@ def detect_search_intent(query: str, *, auto_enabled: bool = True) -> SearchInte
             should_search=True,
             clean_query=raw,
             mode=mode,
-            timelimit=_infer_timelimit(raw),
+            timelimit=_infer_timelimit(raw) if mode == "news" else None,
             explicit=False,
             reason="butuh data real-time / terkini",
         )
@@ -278,12 +361,118 @@ class AndyWebSearch:
         max_results: int | None = None,
         region: str | None = None,
         ddgs_factory: Callable[[], Any] | None = None,
+        http_client: Any = None,
     ) -> None:
         env_max = os.environ.get("ANDY_WEB_MAX_RESULTS", "5").strip()
         default_max = _clamp_max_results(env_max, default=5)
         self.max_results = _clamp_max_results(max_results, default=default_max)
         self.region = (region or os.environ.get("ANDY_WEB_REGION") or "auto").strip()
         self._ddgs_factory = ddgs_factory
+        self._http_client = http_client
+
+    def _search_open_meteo(self, query: str, *, language: str = "id") -> Optional[SearchResponse]:
+        """Fetch live weather via free, keyless Open-Meteo geocoding + forecast APIs."""
+        city = extract_weather_city(query)
+        if not city:
+            return None
+        t0 = time.perf_counter()
+        chosen_region = region_for_language(language, override=self.region)
+
+        def _fetch_with(client: Any) -> Optional[SearchResponse]:
+            geo_resp = client.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={"name": city, "count": 1, "language": "id", "format": "json"},
+            )
+            geo_resp.raise_for_status()
+            geo_data = geo_resp.json()
+            results = geo_data.get("results") if isinstance(geo_data, dict) else None
+            if not results:
+                return None
+            place = results[0]
+            lat = place["latitude"]
+            lon = place["longitude"]
+            resolved_name = str(place.get("name") or city)
+            country = str(place.get("country") or "").strip()
+            location_label = f"{resolved_name}, {country}" if country else resolved_name
+
+            wx_resp = client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": lat,
+                    "longitude": lon,
+                    "current": "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m",
+                    "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                    "timezone": "auto",
+                    "forecast_days": 1,
+                },
+            )
+            wx_resp.raise_for_status()
+            wx = wx_resp.json()
+            current = wx.get("current") or {}
+            daily = wx.get("daily") or {}
+
+            temp = current.get("temperature_2m")
+            feels = current.get("apparent_temperature")
+            humidity = current.get("relative_humidity_2m")
+            wind = current.get("wind_speed_10m")
+            wmo_code = int(current.get("weather_code", 0) or 0)
+
+            tmax_list = daily.get("temperature_2m_max") or []
+            tmin_list = daily.get("temperature_2m_min") or []
+            pop_list = daily.get("precipitation_probability_max") or []
+            tmax = tmax_list[0] if tmax_list else None
+            tmin = tmin_list[0] if tmin_list else None
+            pop = pop_list[0] if pop_list else None
+
+            if (language or "id").lower() == "en":
+                cond = _WMO_CODES_EN.get(wmo_code, f"weather code {wmo_code}")
+                snippet = (
+                    f"Current conditions in {location_label}: {cond}, {temp}°C (feels like {feels}°C), "
+                    f"humidity {humidity}%, wind {wind} km/h."
+                )
+                if tmin is not None and tmax is not None:
+                    snippet += f" Today's range: {tmin}°C–{tmax}°C"
+                if pop is not None:
+                    snippet += f", rain chance up to {pop}%."
+                title = f"Weather in {location_label} (Open-Meteo)"
+            else:
+                cond = _WMO_CODES_ID.get(wmo_code, f"kode cuaca {wmo_code}")
+                snippet = (
+                    f"Kondisi saat ini di {location_label}: {cond}, suhu {temp}°C (terasa seperti {feels}°C), "
+                    f"kelembapan {humidity}%, angin {wind} km/jam."
+                )
+                if tmin is not None and tmax is not None:
+                    snippet += f" Rentang hari ini: {tmin}°C–{tmax}°C"
+                if pop is not None:
+                    snippet += f", peluang hujan maks {pop}%."
+                title = f"Cuaca {location_label} (Open-Meteo)"
+
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return SearchResponse(
+                query=query,
+                mode="weather",
+                backend="open-meteo",
+                region=chosen_region,
+                results=[
+                    SearchItem(
+                        title=title,
+                        url="https://open-meteo.com/",
+                        snippet=snippet,
+                        source="Open-Meteo",
+                    )
+                ],
+                latency_ms=elapsed_ms,
+            )
+
+        try:
+            if self._http_client is not None:
+                return _fetch_with(self._http_client)
+            import httpx
+
+            with httpx.Client(timeout=8.0) as tmp_client:
+                return _fetch_with(tmp_client)
+        except Exception:
+            return None
 
     def _create_client(self) -> Any:
         if self._ddgs_factory is not None:
@@ -348,6 +537,15 @@ class AndyWebSearch:
                 error="Kata kunci pencarian kosong.",
             )
 
+        if (
+            target_mode == "text"
+            and extract_weather_city(q) is not None
+            and (self._ddgs_factory is None or self._http_client is not None)
+        ):
+            wx_res = self._search_open_meteo(q, language=language)
+            if wx_res is not None and wx_res.results:
+                return wx_res
+
         try:
             client = self._create_client()
             raw_rows: list[dict[str, Any]] = []
@@ -372,21 +570,35 @@ class AndyWebSearch:
                     last_err = exc
                     return []
 
+            def _run_text_cascade() -> list[dict[str, Any]]:
+                rows = _try_call(client.text, kwargs)
+                if not rows and "timelimit" in kwargs:
+                    no_tl = {k: v for k, v in kwargs.items() if k != "timelimit"}
+                    rows = _try_call(client.text, no_tl)
+                if not rows:
+                    rows = _try_call(
+                        client.text,
+                        {"region": chosen_region, "max_results": limit, "backend": _TEXT_FALLBACK_BACKEND},
+                    )
+                if not rows:
+                    for single_backend in _TEXT_SINGLE_FALLBACKS:
+                        rows = _try_call(
+                            client.text,
+                            {"region": "wt-wt", "max_results": limit, "backend": single_backend},
+                        )
+                        if rows:
+                            break
+                return rows
+
             if target_mode == "news":
                 raw_rows = _try_call(client.news, kwargs)
                 if not raw_rows:
                     raw_rows = _try_call(client.news, {**kwargs, "backend": _NEWS_FALLBACK_BACKEND})
                 if not raw_rows:
                     used_mode = "text"
-                    raw_rows = _try_call(client.text, kwargs)
-                if not raw_rows:
-                    no_tl = {k: v for k, v in kwargs.items() if k != "timelimit"}
-                    raw_rows = _try_call(client.text, {**no_tl, "backend": _TEXT_FALLBACK_BACKEND})
+                    raw_rows = _run_text_cascade()
             else:
-                raw_rows = _try_call(client.text, kwargs)
-                if not raw_rows:
-                    no_tl = {k: v for k, v in kwargs.items() if k != "timelimit"}
-                    raw_rows = _try_call(client.text, {**no_tl, "backend": _TEXT_FALLBACK_BACKEND})
+                raw_rows = _run_text_cascade()
 
             items = self._normalize_items(raw_rows, limit)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -492,6 +704,7 @@ __all__ = [
     "SearchItem",
     "SearchResponse",
     "detect_search_intent",
+    "extract_weather_city",
     "region_for_language",
     "search_dependency_status",
     "strip_search_prefix",

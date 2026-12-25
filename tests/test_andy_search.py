@@ -58,9 +58,9 @@ def test_detect_search_intent_explicit_implicit_and_privacy():
     i_news = detect_search_intent("berita hari ini tentang AI")
     assert i_news.should_search and i_news.explicit and i_news.mode == "news" and i_news.timelimit == "d"
 
-    # Implicit real-time triggers
+    # Implicit real-time triggers (text queries omit automatic timelimit to avoid ISP-blocked DDGS paths)
     i_weather = detect_search_intent("cuaca di Jakarta hari ini")
-    assert i_weather.should_search and not i_weather.explicit and i_weather.timelimit == "d"
+    assert i_weather.should_search and not i_weather.explicit and i_weather.timelimit is None
 
     i_fx = detect_search_intent("kurs dollar ke rupiah hari ini")
     assert i_fx.should_search and not i_fx.explicit
@@ -176,7 +176,7 @@ def test_web_slash_commands_and_forced_query():
 
 def test_mixed_id_en_freshness_regex_and_redirect_url_filter():
     intent = detect_search_intent("coba cek release python yang terbaru")
-    assert intent.should_search and not intent.explicit and intent.timelimit == "w"
+    assert intent.should_search and not intent.explicit and intent.timelimit is None
 
     fake = _FakeDDGS(
         text_rows=[
@@ -207,19 +207,84 @@ def test_text_search_isp_fallback_drops_timelimit():
 
         def text(self, query: str, **kwargs):
             self.calls.append((query, dict(kwargs)))
-            if "backend" not in kwargs:
+            if "timelimit" in kwargs:
                 raise RuntimeError("ConnectError: html.duckduckgo.com refused")
+            if "backend" not in kwargs:
+                return []
             return [{"title": "Cuaca Jakarta", "href": "https://bmkg.go.id", "body": "Cerah 31C"}]
 
     fake = _IspBlockedDDGS()
     res = AndyWebSearch(ddgs_factory=lambda: fake).search("cuaca Jakarta", mode="text", timelimit="d")
     assert not res.error
     assert len(res.results) == 1
-    assert len(fake.calls) == 2
     assert fake.calls[0][1].get("timelimit") == "d"
-    assert "timelimit" not in fake.calls[1][1]
-    assert "brave" in fake.calls[1][1]["backend"]
-    assert "duckduckgo" not in fake.calls[1][1]["backend"]
+    assert "timelimit" not in fake.calls[-1][1]
+    assert "brave" in fake.calls[-1][1]["backend"]
+    assert "duckduckgo" not in fake.calls[-1][1]["backend"]
+
+
+def test_open_meteo_weather_and_city_extraction():
+    import httpx
+    from openjarvis.stive.search import extract_weather_city
+
+    assert extract_weather_city("cuaca di Jakarta hari ini") == "Jakarta"
+    assert extract_weather_city("weather in Tokyo today") == "Tokyo"
+    assert extract_weather_city("cuaca hari ini") == "Jakarta"
+    assert extract_weather_city("kurs dollar hari ini") is None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "geocoding-api.open-meteo.com" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"results": [{"name": "Jakarta", "country": "Indonesia", "latitude": -6.2, "longitude": 106.8}]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "current": {
+                    "temperature_2m": 31.2,
+                    "apparent_temperature": 35.0,
+                    "relative_humidity_2m": 68,
+                    "wind_speed_10m": 11.4,
+                    "weather_code": 2,
+                },
+                "daily": {
+                    "temperature_2m_max": [33.0],
+                    "temperature_2m_min": [25.5],
+                    "precipitation_probability_max": [40],
+                },
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as mock_client:
+        engine = AndyWebSearch(http_client=mock_client)
+        res = engine.search("cuaca di Jakarta hari ini", language="id")
+    assert not res.error
+    assert res.backend == "open-meteo"
+    assert res.mode == "weather"
+    assert len(res.results) == 1
+    assert "31.2°C" in res.results[0].snippet
+    assert "berawan sebagian" in res.results[0].snippet
+    assert "68%" in res.results[0].snippet
+
+
+def test_ddgs_single_backend_wt_fallback():
+    class _EmptyIdDDGS:
+        def __init__(self):
+            self.calls = []
+
+        def text(self, query: str, **kwargs):
+            self.calls.append(dict(kwargs))
+            if kwargs.get("region") == "wt-wt" and kwargs.get("backend") == "yahoo":
+                return [{"title": "Global Hit", "href": "https://example.org", "body": "found"}]
+            return []
+
+    fake = _EmptyIdDDGS()
+    res = AndyWebSearch(ddgs_factory=lambda: fake).search("topik langka", language="id")
+    assert not res.error
+    assert len(res.results) == 1
+    assert res.results[0].title == "Global Hit"
+    assert any(c.get("region") == "wt-wt" and c.get("backend") == "yahoo" for c in fake.calls)
 
 
 def test_voice_exit_phrase():
