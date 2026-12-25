@@ -19,9 +19,10 @@ from zoneinfo import ZoneInfo
 
 import psutil
 
+from openjarvis.stive.memory import AndyMemoryStore
 from openjarvis.stive.voice import detect_language
 
-_MAX_COMMAND_CHARS = 120
+_MAX_COMMAND_CHARS = 240
 
 _INDONESIAN_DAYS = {
     0: "Senin",
@@ -276,6 +277,51 @@ _GIT_STATUS_RE = re.compile(
 _HELP_RE = re.compile(
     r"^(?:andy[,!\s]+)?(?:bantuan|help(?:\s+andy)?|commands|daftar\s+perintah|perintah\s+cepat|"
     r"apa\s+perintah\s+cepat|ヘルプ|コマンド一覧)[\s?!.。？]*$",
+    re.IGNORECASE,
+)
+
+# ── Memory & Profile Tier 0 regexes (ID / EN / JA / JV) ────────────────────
+
+_REMEMBER_RE = re.compile(
+    r"^(?:andy[,!\s]+)?(?:"
+    r"ingat(?:\s+bahwa)?[:\s]+(.+)|"
+    r"catat(?:\s+bahwa)?[:\s]+(.+)|"
+    r"simpan\s+memori[:\s]+(.+)|"
+    r"remember(?:\s+that)?[:\s]+(.+)|"
+    r"覚えて[:：\s]+(.+)|"
+    r"elinga(?:\s+yen)?[:\s]+(.+)"
+    r")$",
+    re.IGNORECASE,
+)
+
+_MEM_LIST_RE = re.compile(
+    r"^(?:andy[,!\s]+)?(?:daftar\s+memori|cek\s+memori|lihat\s+memori|"
+    r"list\s+memor(?:y|ies)|show\s+memor(?:y|ies)|メモリー確認)[\s?!.。？]*$",
+    re.IGNORECASE,
+)
+
+_MEM_SEARCH_RE = re.compile(
+    r"^(?:andy[,!\s]+)?(?:"
+    r"cari\s+memori\s+(.+)|"
+    r"apa\s+yang\s+kamu\s+ingat\s+tentang\s+(.+)|"
+    r"what\s+do\s+you\s+remember\s+about\s+(.+)|"
+    r"search\s+memor(?:y|ies)\s+(.+)"
+    r")[\s?!.]*$",
+    re.IGNORECASE,
+)
+
+_MEM_FORGET_RE = re.compile(
+    r"^(?:andy[,!\s]+)?(?:lupakan\s+memori|hapus\s+memori|forget\s+memory)\s+#?(\d+)[\s!.?]*$",
+    re.IGNORECASE,
+)
+
+_PROFILE_SHOW_RE = re.compile(
+    r"^(?:andy[,!\s]+)?(?:cek\s+profil|lihat\s+profil|show\s+profile|my\s+profile)[\s?!.]*$",
+    re.IGNORECASE,
+)
+
+_PROFILE_SET_RE = re.compile(
+    r"^(?:andy[,!\s]+)?(?:set\s+profil|ubah\s+profil|set\s+profile)\s+([^:=]{2,30})\s*[:=]\s*(.+)$",
     re.IGNORECASE,
 )
 
@@ -597,14 +643,16 @@ def _help_text(lang: str) -> str:
             "- Git更新    : 「アップデート確認」"
         )
     return (
-        "Perintah cepat deterministik ANDY (0 token LLM — ID/EN/JA):\n"
-        "- Waktu/Tanggal : \"jam berapa\", \"what time is it\", \"今何時\"\n"
+        "Perintah cepat deterministik ANDY (0 token LLM — ID/EN/JA/JV):\n"
+        "- Waktu/Tanggal : \"jam berapa\", \"kalo di sydney jam berapa\", \"what time is it\", \"今何時\", \"sakniki jam pinten\"\n"
         "- Status MacBook: \"cek status mac\", \"check mac status\", \"ステータス確認\"\n"
         "- Jaringan      : \"cek ip\", \"check ip\", \"ローカルIP\"\n"
         "- Volume macOS  : \"mute\", \"unmute\", \"volume 40\", \"音量40\"\n"
         "- Buka aplikasi : \"buka apple music\", \"open chrome\", \"音楽を開いて\"\n"
+        "- Memori lokal  : \"ingat bahwa ...\", \"daftar memori\", \"cari memori ...\", \"lupakan memori <id>\"\n"
+        "- Profil user   : \"cek profil\", \"set profil Nama: Stive\"\n"
         "- Git Upstream  : \"cek update openjarvis\", \"check openjarvis update\"\n"
-        "\nSlash command chat: /mode auto|ollama|classai · /model <nama> · /lang auto|id|en|ja · /speak on|off"
+        "\nSlash command chat: /mode · /model · /lang · /speak · /tts · /remember · /memory · /forget · /profile"
     )
 
 
@@ -615,8 +663,9 @@ def match_command(
     repo_dir: Path | None = None,
     timezone: str = "Asia/Jakarta",
     language: str = "auto",
+    memory_store: AndyMemoryStore | None = None,
 ) -> Optional[CommandResult]:
-    """Match (and optionally execute) a safe deterministic ID/EN/JA command."""
+    """Match (and optionally execute) a safe deterministic ID/EN/JA/JV command."""
     text = (query or "").strip()
     if not text or len(text) > _MAX_COMMAND_CHARS:
         return None
@@ -625,6 +674,97 @@ def match_command(
         return None
 
     lang = detect_language(text, preferred=language)
+
+    # Memory & profile commands checked first so "ingat bahwa ..." never falls into regex gaps.
+    rem_match = _REMEMBER_RE.match(text)
+    if rem_match:
+        fact = next((g for g in rem_match.groups() if g), "").strip()
+        if fact:
+            if not execute:
+                return CommandResult(handled=True, command_name="memory_add", response=f"Save memory ({lang}).", language=lang)
+            store = memory_store or AndyMemoryStore()
+            entry = store.add_memory(fact)
+            if lang == "en":
+                msg = f"Noted and saved to memory (#{entry.id}), Sir: {entry.content}"
+            elif lang == "ja":
+                msg = f"メモリー #{entry.id} に記憶しました：{entry.content}"
+            elif lang == "jv":
+                msg = f"Nggih Bos, sampun kula simpen wonten memori (#{entry.id}): {entry.content}"
+            else:
+                msg = f"Siap Bos, sudah saya simpan ke memori (#{entry.id}): {entry.content}"
+            return CommandResult(handled=True, command_name="memory_add", response=msg, language=lang)
+
+    if _MEM_LIST_RE.match(text):
+        if not execute:
+            return CommandResult(handled=True, command_name="memory_list", response=f"List memories ({lang}).", language=lang)
+        store = memory_store or AndyMemoryStore()
+        entries = store.list_memories(limit=10)
+        if not entries:
+            msg = "No saved memories yet, Sir." if lang == "en" else "Belum ada memori tersimpan, Bos."
+        else:
+            lines = ["Memori tersimpan terbaru:"] if lang != "en" else ["Latest saved memories:"]
+            for e in entries:
+                lines.append(f"- [#{e.id} | {e.category}] {e.content}")
+            msg = "\n".join(lines)
+        return CommandResult(handled=True, command_name="memory_list", response=msg, language=lang)
+
+    search_match = _MEM_SEARCH_RE.match(text)
+    if search_match:
+        term = next((g for g in search_match.groups() if g), "").strip()
+        if term:
+            if not execute:
+                return CommandResult(handled=True, command_name="memory_search", response=f"Search memory ({lang}).", language=lang)
+            store = memory_store or AndyMemoryStore()
+            hits = store.search_memories(term, limit=6)
+            if not hits:
+                msg = (
+                    f"No memories found matching '{term}', Sir."
+                    if lang == "en"
+                    else f"Belum ditemukan memori tentang '{term}', Bos."
+                )
+            else:
+                lines = [f"Hasil pencarian memori untuk '{term}':"]
+                for e in hits:
+                    lines.append(f"- [#{e.id} | {e.category}] {e.content}")
+                msg = "\n".join(lines)
+            return CommandResult(handled=True, command_name="memory_search", response=msg, language=lang)
+
+    forget_match = _MEM_FORGET_RE.match(text)
+    if forget_match:
+        target_id = int(forget_match.group(1))
+        if not execute:
+            return CommandResult(handled=True, command_name="memory_delete", response=f"Delete memory #{target_id}.", language=lang)
+        store = memory_store or AndyMemoryStore()
+        ok = store.delete_memory(target_id)
+        if lang == "en":
+            msg = f"Memory #{target_id} removed, Sir." if ok else f"Memory #{target_id} not found, Sir."
+        else:
+            msg = f"Siap Bos, memori #{target_id} sudah dihapus." if ok else f"Memori #{target_id} tidak ditemukan, Bos."
+        return CommandResult(handled=True, command_name="memory_delete", response=msg, language=lang)
+
+    if _PROFILE_SHOW_RE.match(text):
+        if not execute:
+            return CommandResult(handled=True, command_name="profile_show", response="Show user profile.", language=lang)
+        store = memory_store or AndyMemoryStore()
+        return CommandResult(handled=True, command_name="profile_show", response=store.read_profile(), language=lang)
+
+    prof_set = _PROFILE_SET_RE.match(text)
+    if prof_set:
+        key, val = prof_set.group(1).strip(), prof_set.group(2).strip()
+        if not execute:
+            return CommandResult(handled=True, command_name="profile_set", response=f"Update profile field {key}.", language=lang)
+        store = memory_store or AndyMemoryStore()
+        updated = store.set_profile_field(key, val)
+        return CommandResult(
+            handled=True,
+            command_name="profile_set",
+            response=f"Siap Bos, profil diperbarui: {updated}",
+            language=lang,
+        )
+
+    # Non-memory Tier 0 commands stay strictly concise (<=120 chars).
+    if len(text) > 120:
+        return None
 
     if _TIME_RE.match(text):
         msg = _format_datetime(timezone, lang) if execute else f"Check local time ({lang})."

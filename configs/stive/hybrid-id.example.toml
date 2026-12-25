@@ -32,6 +32,8 @@ system_prompt_path = "__PERSONA_PATH__"
 
 [memory_files]
 soul_path = "__PERSONA_PATH__"
+memory_path = "~/.openjarvis/MEMORY.md"
+user_path = "~/.openjarvis/USER.md"
 
 [system_prompt]
 include_current_time = true

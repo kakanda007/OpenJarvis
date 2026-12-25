@@ -7,6 +7,7 @@ Provides an upstream-safe, modular layer on top of OpenJarvis:
 """
 
 from openjarvis.stive.commands import CommandResult, match_command
+from openjarvis.stive.memory import AndyMemoryStore, MemoryEntry
 from openjarvis.stive.router import HybridRouter, RouteDecision
 from openjarvis.stive.voice import (
     TrilingualSTT,
@@ -16,8 +17,10 @@ from openjarvis.stive.voice import (
 )
 
 __all__ = [
+    "AndyMemoryStore",
     "CommandResult",
     "HybridRouter",
+    "MemoryEntry",
     "RouteDecision",
     "TrilingualSTT",
     "TrilingualTTS",

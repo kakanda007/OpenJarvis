@@ -84,6 +84,12 @@ Penggunaan:
   ./scripts/stive_hybrid.sh speak [--lang auto|id|en|ja] [--out file.mp3] "teks"
       Tes TTS langsung (edge-tts + fallback offline macOS say).
 
+  ./scripts/stive_hybrid.sh memory init|list|add|search|forget [...]
+      Kelola memori jangka panjang lokal (USER.md, MEMORY.md, SQLite FTS5).
+
+  ./scripts/stive_hybrid.sh profile show | set <Field> <Nilai>
+      Lihat atau perbarui profil pengguna lokal (~/.openjarvis/USER.md).
+
   ./scripts/stive_hybrid.sh voices [--model elevenlabs-v4] [--gender pria|wanita|all] [--search kata]
       Lihat daftar engine & suara TTS yang tersedia di ClassAI Router.
 
@@ -339,6 +345,13 @@ out_path = Path(os.environ["CONFIG_OUT"])
 out_path.write_text(template, encoding="utf-8")
 print(f"Config ANDY rendered ke: {out_path}")
 PY
+    ${PY_BIN} -m openjarvis.stive.cli memory init
+    ;;
+  memory)
+    exec ${PY_BIN} -m openjarvis.stive.cli memory ${POSITIONAL[@]+"${POSITIONAL[@]}"}
+    ;;
+  profile)
+    exec ${PY_BIN} -m openjarvis.stive.cli profile ${POSITIONAL[@]+"${POSITIONAL[@]}"}
     ;;
   install-voice)
     exec uv pip install --python "${REPO_DIR}/.venv/bin/python" \

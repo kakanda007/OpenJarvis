@@ -74,7 +74,7 @@ _JV_STOPWORDS = frozenset(
 
 _JV_PHRASE_RE = re.compile(
     r"\b(?:sugeng\s+(?:enjang|dalu|sonten|siang)|matur\s+nuwun|piye\s+kabare|"
-    r"jam\s+pinten|tanggal\s+pinten|dinten\s+menapa|basa\s+jawa|kula\s+saged)\b",
+    r"jam\s+pinten|tanggal\s+pinten|dinten\s+menapa|basa\s+jawa|kula\s+saged|elinga\s+yen)\b",
     re.IGNORECASE,
 )
 

@@ -22,6 +22,7 @@ from openjarvis.core.types import Message, Role
 from openjarvis.engine import get_engine
 from openjarvis.prompt.builder import SystemPromptBuilder
 from openjarvis.stive.commands import match_command
+from openjarvis.stive.memory import AndyMemoryStore
 from openjarvis.stive.router import HybridRouter, RouteDecision, strip_route_prefix
 from openjarvis.stive.voice import (
     SUPPORTED_LANGUAGES,
@@ -54,23 +55,34 @@ def _default_persona_path() -> Path:
     return _repo_dir() / "configs" / "openjarvis" / "prompts" / "personas" / "andy-id.md"
 
 
-def _build_system_prompt(preferred_lang: str = "auto") -> str:
+def _build_system_prompt(
+    preferred_lang: str = "auto",
+    *,
+    query: str = "",
+    memory_store: AndyMemoryStore | None = None,
+) -> str:
     cfg = load_config()
+    store = memory_store or AndyMemoryStore()
+    store.ensure_initialized()
     persona = _default_persona_path()
     if persona.is_file() and (
         not cfg.memory_files.soul_path or not Path(cfg.memory_files.soul_path).expanduser().is_file()
     ):
         cfg.memory_files.soul_path = str(persona)
+    cfg.memory_files.memory_path = str(store.memory_path)
+    cfg.memory_files.user_path = str(store.user_path)
     if not cfg.system_prompt.timezone:
         cfg.system_prompt.timezone = os.environ.get("JARVIS_TIMEZONE", "Asia/Jakarta")
     template = cfg.agent.default_system_prompt or (
         "Kamu adalah ANDY (Assistant Neural Digital Yourself), asisten AI pribadi lokal "
-        "dengan karakter seperti Jarvis. Jawab dalam bahasa pengguna (Indonesia, English, atau 日本語)."
+        "dengan karakter seperti Jarvis. Jawab dalam bahasa pengguna (Indonesia, English, 日本語, atau Basa Jawa)."
     )
+    recalled = store.retrieve_context(query, limit=5) if query else ""
     builder = SystemPromptBuilder(
         agent_template=template,
         memory_files_config=cfg.memory_files,
         system_prompt_config=cfg.system_prompt,
+        session_context=recalled or None,
     )
     base = builder.build()
     lang = (preferred_lang or "auto").strip().lower()
@@ -179,6 +191,7 @@ def _handle_chat_slash_command(
     router: HybridRouter,
     lang: str = "auto",
     speak_enabled: bool = False,
+    memory_store: AndyMemoryStore | None = None,
 ) -> tuple[bool, str, Optional[str], str, bool, Optional[str]]:
     """Handle ``/mode``, ``/model``, ``/lang``, and ``/speak`` chat slash commands.
 
@@ -307,6 +320,61 @@ def _handle_chat_slash_command(
             os.environ["ANDY_ACTIVE_TTS_VOICE"] = new_voice
             return (True, mode, model_override, lang, speak_enabled, f"Voice TTS override diset ke '{new_voice}'.")
 
+    if user_input.startswith("/remember "):
+        fact = user_input.split(None, 1)[1].strip()
+        if not fact:
+            return (True, mode, model_override, lang, speak_enabled, "Format: /remember <fakta>")
+        store = memory_store or AndyMemoryStore()
+        entry = store.add_memory(fact)
+        return (
+            True,
+            mode,
+            model_override,
+            lang,
+            speak_enabled,
+            f"Siap Bos, disimpan ke memori (#{entry.id}): {entry.content}",
+        )
+
+    if user_input == "/memory" or user_input.startswith("/memory "):
+        parts = user_input.split(None, 1)
+        store = memory_store or AndyMemoryStore()
+        if len(parts) > 1 and parts[1].strip():
+            term = parts[1].strip()
+            hits = store.search_memories(term, limit=8)
+            if not hits:
+                return (True, mode, model_override, lang, speak_enabled, f"Belum ada memori tentang '{term}'.")
+            lines = [f"Hasil memori '{term}':"] + [f"- [#{e.id} | {e.category}] {e.content}" for e in hits]
+            return (True, mode, model_override, lang, speak_enabled, "\n".join(lines))
+        entries = store.list_memories(limit=10)
+        if not entries:
+            return (True, mode, model_override, lang, speak_enabled, "Belum ada memori tersimpan. Gunakan '/remember <fakta>'.")
+        lines = ["Memori tersimpan terbaru:"] + [f"- [#{e.id} | {e.category}] {e.content}" for e in entries]
+        return (True, mode, model_override, lang, speak_enabled, "\n".join(lines))
+
+    if user_input.startswith("/forget "):
+        raw_id = user_input.split(None, 1)[1].strip().lstrip("#")
+        if not raw_id.isdigit():
+            return (True, mode, model_override, lang, speak_enabled, "Format: /forget <id>")
+        store = memory_store or AndyMemoryStore()
+        ok = store.delete_memory(int(raw_id))
+        msg = f"Memori #{raw_id} sudah dihapus." if ok else f"Memori #{raw_id} tidak ditemukan."
+        return (True, mode, model_override, lang, speak_enabled, msg)
+
+    if user_input == "/profile" or user_input.startswith("/profile "):
+        parts = user_input.split(None, 1)
+        store = memory_store or AndyMemoryStore()
+        if len(parts) < 2 or not parts[1].strip():
+            return (True, mode, model_override, lang, speak_enabled, store.read_profile())
+        payload = parts[1].strip()
+        if ":" in payload:
+            key, val = payload.split(":", 1)
+        elif "=" in payload:
+            key, val = payload.split("=", 1)
+        else:
+            return (True, mode, model_override, lang, speak_enabled, "Format: /profile Nama: Stive")
+        updated = store.set_profile_field(key, val)
+        return (True, mode, model_override, lang, speak_enabled, f"Profil diperbarui: {updated}")
+
     return (False, mode, model_override, lang, speak_enabled, None)
 
 
@@ -356,6 +424,12 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print(
         f"TTS aktif  : {tts.backend} | Piper offline en={en_name} ({'OK' if en_ok else 'MISSING'}) | "
         f"id={id_name} | female_say={'ON' if tts.allow_female_say else 'BLOCKED'}"
+    )
+    mem_stat = AndyMemoryStore().stats()
+    print(
+        f"Memori lokal : USER.md={'OK' if mem_stat['user_exists'] else 'MISSING'} | "
+        f"MEMORY.md={'OK' if mem_stat['memory_exists'] else 'MISSING'} | "
+        f"tersimpan={mem_stat['total_memories']} (FTS5={'ON' if mem_stat['fts_enabled'] else 'OFF'})"
     )
     print("-" * 56)
     print("Estimasi Latency (Apple M1 16 GB):")
@@ -442,12 +516,18 @@ def _process_single_turn(
 
     if history is not None:
         if history and history[0].role == Role.SYSTEM:
-            history[0] = Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))
+            history[0] = Message(
+                role=Role.SYSTEM,
+                content=_build_system_prompt(lang_pref, query=clean_query),
+            )
         history.append(Message(role=Role.USER, content=clean_query))
         msgs: Sequence[Message] = history
     else:
         msgs = [
-            Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref)),
+            Message(
+                role=Role.SYSTEM,
+                content=_build_system_prompt(lang_pref, query=clean_query),
+            ),
             Message(role=Role.USER, content=clean_query),
         ]
 
@@ -586,6 +666,67 @@ def _cmd_voices(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_memory(args: argparse.Namespace) -> int:
+    store = AndyMemoryStore()
+    action = args.action
+    if action == "init":
+        st = store.stats()
+        print(f"Memori ANDY siap di: {st['base_dir']}")
+        print(f"  USER.md        : {st['user_path']}")
+        print(f"  MEMORY.md      : {st['memory_path']}")
+        print(f"  andy_memory.db : {st['db_path']} ({st['total_memories']} catatan, FTS5={'ON' if st['fts_enabled'] else 'OFF'})")
+        return 0
+    if action == "add":
+        content = " ".join(args.text).strip()
+        if not content:
+            print("Error: teks memori kosong.", file=sys.stderr)
+            return 1
+        entry = store.add_memory(content, category=args.category)
+        print(f"Disimpan (#{entry.id} | {entry.category}): {entry.content}")
+        return 0
+    if action == "list":
+        entries = store.list_memories(limit=args.limit)
+        if not entries:
+            print("Belum ada memori tersimpan.")
+            return 0
+        for e in entries:
+            print(f"[#{e.id} | {e.category} | {e.created_at}] {e.content}")
+        return 0
+    if action == "search":
+        query = " ".join(args.text).strip()
+        hits = store.search_memories(query, limit=args.limit)
+        if not hits:
+            print(f"Tidak ada memori cocok untuk '{query}'.")
+            return 0
+        for e in hits:
+            print(f"[#{e.id} | {e.category} | {e.created_at}] {e.content}")
+        return 0
+    if action == "forget":
+        if not args.text or not args.text[0].lstrip("#").isdigit():
+            print("Error: berikan ID angka memori, contoh: memory forget 1", file=sys.stderr)
+            return 1
+        target_id = int(args.text[0].lstrip("#"))
+        ok = store.delete_memory(target_id)
+        print(f"Memori #{target_id} dihapus." if ok else f"Memori #{target_id} tidak ditemukan.")
+        return 0 if ok else 1
+    return 1
+
+
+def _cmd_profile(args: argparse.Namespace) -> int:
+    store = AndyMemoryStore()
+    if args.action == "show":
+        print(store.read_profile())
+        return 0
+    if args.action == "set":
+        if not args.key or not args.value:
+            print("Error: gunakan `profile set <Field> <Nilai>`.", file=sys.stderr)
+            return 1
+        updated = store.set_profile_field(args.key, " ".join(args.value))
+        print(f"Profil diperbarui: {updated}")
+        return 0
+    return 1
+
+
 def _cmd_warmup_tts(_args: argparse.Namespace) -> int:
     deps = voice_dependency_status()
     if not deps["piper"]:
@@ -649,7 +790,8 @@ def _cmd_chat(args: argparse.Namespace) -> int:
 
     print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
     print("  '/mode auto|ollama|classai', '/model <nama-model>' ('/model reset'),")
-    print("  '/lang auto|id|en|ja|jv', '/speak on|off', '/tts auto|edge|classai|piper'.")
+    print("  '/lang auto|id|en|ja|jv', '/speak on|off', '/tts auto|edge|classai|piper',")
+    print("  '/remember <fakta>', '/memory [kata]', '/forget <id>', '/profile [Field: Nilai]'.")
     print(
         f"Mode aktif: {mode} | bahasa: {lang_pref} | suara: {'ON' if speak_enabled else 'OFF'} | "
         f"lokal: {router.local_model} | cloud: {router.cloud_model}"
@@ -881,6 +1023,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_wt = sub.add_parser("warmup-tts", help="Unduh model Piper offline (suara cowok ID & EN)")
     p_wt.set_defaults(func=_cmd_warmup_tts)
+
+    p_mem = sub.add_parser("memory", help="Kelola memori jangka panjang lokal (MEMORY.md + SQLite FTS5)")
+    p_mem.add_argument("action", choices=("init", "list", "add", "search", "forget"))
+    p_mem.add_argument("--category", default="umum", help="Kategori memori (umum, proyek, preferensi, dll.)")
+    p_mem.add_argument("--limit", type=int, default=20, help="Jumlah maksimal hasil")
+    p_mem.add_argument("text", nargs="*", help="Teks memori / kata kunci / ID")
+    p_mem.set_defaults(func=_cmd_memory)
+
+    p_prof = sub.add_parser("profile", help="Kelola profil pengguna lokal (USER.md)")
+    p_prof.add_argument("action", choices=("show", "set"))
+    p_prof.add_argument("key", nargs="?", default=None, help="Nama field profil (misal: Nama)")
+    p_prof.add_argument("value", nargs="*", help="Nilai field profil")
+    p_prof.set_defaults(func=_cmd_profile)
 
     p_tr = sub.add_parser("transcribe", help="Transkripsi file audio dengan faster-whisper")
     p_tr.add_argument("--lang", default=None, help="auto | id | en | ja")
