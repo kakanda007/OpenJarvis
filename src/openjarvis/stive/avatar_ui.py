@@ -853,7 +853,7 @@ class AndyAvatarServer:
         html_path = web_static_dir() / "index.html"
         if not html_path.is_file():
             return web.Response(status=404, text="ANDY 3D UI index.html tidak ditemukan.")
-        return web.FileResponse(html_path, headers={"Cache-Control": "no-cache"})
+        return web.FileResponse(html_path, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
     async def _handle_avatar_glb(self, _request: web.Request) -> web.Response:
         if not self.avatar_path.is_file():
@@ -865,7 +865,7 @@ class AndyAvatarServer:
             self.avatar_path,
             headers={
                 "Content-Type": "model/gltf-binary",
-                "Cache-Control": "no-cache",
+                "Cache-Control": "no-store, no-cache, must-revalidate",
             },
         )
 
@@ -902,7 +902,7 @@ class AndyAvatarServer:
             return web.json_response({"error": "Foto portrait kustom belum diunggah."}, status=404)
         ext = target.suffix.lower()
         mime = "image/jpeg" if ext in (".jpg", ".jpeg") else f"image/{ext.lstrip('.')}"
-        return web.FileResponse(target, headers={"Content-Type": mime, "Cache-Control": "no-cache"})
+        return web.FileResponse(target, headers={"Content-Type": mime, "Cache-Control": "no-store, no-cache, must-revalidate"})
 
     async def _handle_portrait_upload(self, request: web.Request) -> web.Response:
         data = b""

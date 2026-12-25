@@ -908,7 +908,7 @@
           gltfLoaderRef.setMeshoptDecoder(MeshoptDecoder);
         } catch (_) {}
         loadText.textContent = 'Memuat model 3D andy.glb…';
-        await loadAvatarModel('/avatar/model.glb');
+        await loadAvatarModel('/avatar/model.glb?v=' + Date.now());
 
         loadBanner.classList.add('hidden');
 
@@ -1106,10 +1106,14 @@
         currentAvatarRoot = root;
         sceneRef.add(root);
 
+        let leftArmBone = null;
+        let rightArmBone = null;
         root.traverse((obj) => {
           if (obj.isBone || obj.type === 'Object3D') {
             if (obj.name === 'Head') headBone = obj;
             else if (obj.name === 'Neck') neckBone = obj;
+            else if (obj.name === 'LeftArm') leftArmBone = obj;
+            else if (obj.name === 'RightArm') rightArmBone = obj;
             else if (obj.name === 'Spine1' || obj.name === 'Spine') {
               if (!spineBone) spineBone = obj;
             }
@@ -1119,6 +1123,23 @@
             obj.frustumCulled = false;
           }
         });
+
+        // Relax stiff T-pose arms slightly downward in world Z space
+        root.updateMatrixWorld(true);
+        const relaxArm = (bone, worldZAngle) => {
+          if (!bone || !bone.parent) return;
+          const pWorldQ = new threeRef.Quaternion();
+          bone.parent.getWorldQuaternion(pWorldQ);
+          const pInvQ = pWorldQ.clone().invert();
+          const deltaWorld = new threeRef.Quaternion().setFromAxisAngle(
+            new threeRef.Vector3(0, 0, 1),
+            worldZAngle
+          );
+          const localDelta = pInvQ.multiply(deltaWorld).multiply(pWorldQ);
+          bone.quaternion.premultiply(localDelta);
+        };
+        relaxArm(leftArmBone, -1.08);
+        relaxArm(rightArmBone, 1.08);
 
         headBaseRot = headBone ? headBone.rotation.clone() : null;
         neckBaseRot = neckBone ? neckBone.rotation.clone() : null;
