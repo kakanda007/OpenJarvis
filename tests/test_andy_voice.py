@@ -135,7 +135,7 @@ def test_world_clock_and_date_variants():
 
 def test_speak_returns_timing_result():
     tts = TrilingualTTS(backend="edge", voice_id="id-ID-ArdiNeural")
-    tts.synthesize_to_file = lambda text, *, language, out_path: ("id", "id-ID-ArdiNeural")
+    tts.synthesize_to_file = lambda text, *, language, out_path, voice_override=None: ("id", "id-ID-ArdiNeural")
     tts._play_mp3 = lambda path: None
     res = tts.speak("Halo Bos", language="id")
     assert res.backend == "edge-tts"
@@ -148,7 +148,7 @@ def test_speak_returns_timing_result():
 def test_auto_fallback_uses_piper_male_and_blocks_female_say():
     tts = TrilingualTTS(backend="auto", allow_female_say=False)
 
-    def fail_edge(text, *, language, out_path):
+    def fail_edge(text, *, language, out_path, voice_override=None):
         raise RuntimeError("offline")
 
     tts.synthesize_to_file = fail_edge
@@ -179,7 +179,74 @@ def test_tts_slash_command_switches_backend():
         classai_health_fn=lambda: True,
     )
     handled, _mode, _override, _lang, _spk, reply = _handle_chat_slash_command(
-        "/tts piper", mode="auto", model_override=None, router=router
+        "/tts classai", mode="auto", model_override=None, router=router
     )
-    assert handled is True
-    assert "piper" in (reply or "")
+    assert handled is True and "classai" in (reply or "")
+
+    handled, _mode, _override, lang, _spk, reply = _handle_chat_slash_command(
+        "/lang jv", mode="auto", model_override=None, router=router
+    )
+    assert handled is True and lang == "jv" and "jv" in (reply or "")
+
+
+def test_javanese_detection_and_tier0_command():
+    assert detect_language("Sugeng enjang Bos, jam pinten sakniki?") == "jv"
+    assert detect_language("Matur nuwun sanget nggih") == "jv"
+    assert detect_language("Selamat siang Bos, jam berapa sekarang?") == "id"
+    assert normalize_whisper_lang("jw") == "jv"
+    assert normalize_whisper_lang("jv") == "jv"
+
+    t_jv = match_command("sakniki jam pinten", execute=True)
+    assert t_jv is not None and t_jv.command_name == "datetime" and t_jv.language == "jv"
+    assert "Sakniki dinten" in t_jv.response
+
+    tts = TrilingualTTS(backend="edge")
+    assert tts.voice_for_language("jv") == "jv-ID-DimasNeural"
+
+
+def test_classai_tts_synthesis_mock_and_openai_male_default(tmp_path=None):
+    import json
+    import tempfile
+    from pathlib import Path
+    import httpx
+
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["auth"] = request.headers.get("Authorization")
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            content=b"FAKE_MP3_BYTES",
+            headers={"x-classai-characters": "24", "x-classai-cost-micro-rp": "100"},
+        )
+
+    tts = TrilingualTTS(
+        backend="classai",
+        classai_base_url="https://router.classai.id/v1",
+        classai_api_key="sk_test_dummy",
+        classai_model="elevenlabs-v4-turbo",
+    )
+    # Switching to openai-tts-mini auto-selects male "onyx" instead of ElevenLabs ID
+    assert tts.classai_voice_for_language("id", model="openai-tts-mini") == "onyx"
+
+    with tempfile.TemporaryDirectory() as td:
+        out_mp3 = Path(td) / "jv.mp3"
+        with httpx.Client(transport=httpx.MockTransport(handler)) as mock_client:
+            lang, voice, meta = tts.synthesize_classai_to_file(
+                "Sugeng enjang Bos, kula ANDY.",
+                language="jv",
+                out_path=out_mp3,
+                client=mock_client,
+            )
+        assert lang == "jv"
+        assert out_mp3.read_bytes() == b"FAKE_MP3_BYTES"
+        assert captured["url"] == "https://router.classai.id/v1/audio/speech"
+        assert captured["auth"] == "Bearer sk_test_dummy"
+        body = captured["body"]
+        assert isinstance(body, dict)
+        assert body["model"] == "elevenlabs-v4-turbo"
+        assert body["voice"] == voice
+        assert body["response_format"] == "mp3"
+        assert meta.get("x-classai-characters") == "24"

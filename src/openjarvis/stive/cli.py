@@ -31,6 +31,7 @@ from openjarvis.stive.voice import (
     default_piper_dir,
     detect_language,
     download_piper_voice,
+    list_classai_voices,
     record_until_silence,
     voice_dependency_status,
 )
@@ -77,6 +78,8 @@ def _build_system_prompt(preferred_lang: str = "auto") -> str:
         return f"{base}\n\n[Language Override] Reply in English with a calm British-Jarvis tone."
     if lang == "ja":
         return f"{base}\n\n[Language Override] 丁寧で落ち着いた日本語（です・ます調）で返答してください。"
+    if lang == "jv":
+        return f"{base}\n\n[Language Override] Wangsuli nganggo Basa Jawa alus (Krama Alus / Ngoko Alus) sing sopan lan ringkes."
     if lang == "id":
         return f"{base}\n\n[Language Override] Balas dalam Bahasa Indonesia yang natural dan ringkas."
     return base
@@ -142,10 +145,17 @@ def _speak_safely(
     *,
     language: str = "auto",
     process_ms: float | None = None,
+    tts_model_override: str | None = None,
+    tts_voice_override: str | None = None,
     show_badge: bool = True,
 ) -> None:
     try:
-        res = tts.speak(text, language=language)
+        res = tts.speak(
+            text,
+            language=language,
+            model_override=tts_model_override,
+            voice_override=tts_voice_override,
+        )
         if show_badge and res.backend != "none":
             parts = [f"TTS · {res.backend} · {res.language} · {res.voice}"]
             if res.synth_ms > 0:
@@ -155,6 +165,8 @@ def _speak_safely(
                 parts.append(f"ketik→speak: {total_to_speak:.0f} ms")
             parts.append(f"audio: {res.play_ms:.0f} ms")
             print("[" + " · ".join(parts) + "]")
+        elif show_badge and res.backend == "none":
+            print(f"[TTS skipped · {res.language} · tidak ada suara pria offline ({res.voice})]")
     except Exception as exc:
         print(f"[TTS warning: {exc}]", file=sys.stderr)
 
@@ -235,7 +247,7 @@ def _handle_chat_slash_command(
                 model_override,
                 lang,
                 speak_enabled,
-                f"Bahasa aktif: '{lang}'. Pilihan: /lang auto | id | en | ja",
+                f"Bahasa aktif: '{lang}'. Pilihan: /lang auto | id | en | ja | jv",
             )
         new_lang = parts[1].strip().lower()
         if new_lang in ("auto", *SUPPORTED_LANGUAGES):
@@ -247,7 +259,7 @@ def _handle_chat_slash_command(
                 speak_enabled,
                 f"Bahasa ANDY diubah ke '{new_lang}'.",
             )
-        return (True, mode, model_override, lang, speak_enabled, "Bahasa valid: auto, id, en, ja.")
+        return (True, mode, model_override, lang, speak_enabled, "Bahasa valid: auto, id, en, ja, jv.")
 
     if user_input == "/speak" or user_input.startswith("/speak "):
         parts = user_input.split(None, 1)
@@ -268,7 +280,7 @@ def _handle_chat_slash_command(
                 model_override,
                 lang,
                 speak_enabled,
-                f"Backend TTS saat ini: '{os.environ.get('ANDY_TTS_BACKEND', 'auto')}'. Pilihan: /tts auto | edge | piper | say",
+                f"Backend TTS saat ini: '{os.environ.get('ANDY_TTS_BACKEND', 'auto')}'. Pilihan: /tts auto | edge | classai | piper | say",
             )
         new_backend = parts[1].strip().lower()
         if new_backend in SUPPORTED_TTS_BACKENDS:
@@ -281,7 +293,19 @@ def _handle_chat_slash_command(
                 speak_enabled,
                 f"Backend TTS diubah ke '{new_backend}'.",
             )
-        return (True, mode, model_override, lang, speak_enabled, "Backend TTS valid: auto, edge, piper, say.")
+        return (True, mode, model_override, lang, speak_enabled, "Backend TTS valid: auto, edge, classai, piper, say.")
+
+    if user_input.startswith("/tts-model "):
+        new_model = user_input.split(None, 1)[1].strip()
+        if new_model:
+            os.environ["CLASSAI_TTS_MODEL"] = new_model
+            return (True, mode, model_override, lang, speak_enabled, f"Model TTS ClassAI diset ke '{new_model}'.")
+
+    if user_input.startswith("/tts-voice "):
+        new_voice = user_input.split(None, 1)[1].strip()
+        if new_voice:
+            os.environ["ANDY_ACTIVE_TTS_VOICE"] = new_voice
+            return (True, mode, model_override, lang, speak_enabled, f"Voice TTS override diset ke '{new_voice}'.")
 
     return (False, mode, model_override, lang, speak_enabled, None)
 
@@ -303,7 +327,7 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print("ANDY (Assistant Neural Digital Yourself) — Status")
     print("=" * 56)
     print(f"Mode routing : {routing_mode}")
-    print(f"Bahasa       : {active_lang} (supported: id, en, ja)")
+    print(f"Bahasa       : {active_lang} (supported: id, en, ja, jv)")
     print(f"Persona      : {persona} ({'OK' if persona.is_file() else 'MISSING'})")
     if models is None:
         print(f"Ollama lokal : OFFLINE ({ollama_host})")
@@ -318,16 +342,20 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print(f"STT lokal    : faster-whisper={deps['faster_whisper']} | model={stt_model}")
     print(f"Audio IO     : sounddevice={deps['sounddevice']} | soundfile={deps['soundfile']} | afplay={deps['afplay']} | say={deps['say']}")
     print(
-        f"TTS ({tts.backend})  : edge_tts={deps['edge_tts']} | piper={deps['piper']} | "
-        f"id={tts.voices['id']} | en={tts.voices['en']} | ja={tts.voices['ja']}"
+        f"TTS Opsi 1 (edge)   : edge_tts={deps['edge_tts']} | "
+        f"id={tts.voices['id']} | en={tts.voices['en']} | ja={tts.voices['ja']} | jv={tts.voices['jv']}"
+    )
+    print(
+        f"TTS Opsi 2 (classai): model={tts.classai_model} | "
+        f"id={tts.classai_voices['id'][:16]}… | en={tts.classai_voices['en'][:16]}… | "
+        f"jv={tts.classai_voices['jv'][:16]}…"
     )
     piper_stat = tts.piper_model_status()
-    id_name, id_ok = piper_stat["id"]
     en_name, en_ok = piper_stat["en"]
+    id_name = piper_stat["id"][0] or "(dinonaktifkan: default Piper ID suara wanita)"
     print(
-        f"Piper offline: id={id_name} ({'OK' if id_ok else 'MISSING'}) | "
-        f"en={en_name} ({'OK' if en_ok else 'MISSING'}) | "
-        f"female_say={'ON' if tts.allow_female_say else 'BLOCKED'}"
+        f"TTS aktif  : {tts.backend} | Piper offline en={en_name} ({'OK' if en_ok else 'MISSING'}) | "
+        f"id={id_name} | female_say={'ON' if tts.allow_female_say else 'BLOCKED'}"
     )
     print("-" * 56)
     print("Estimasi Latency (Apple M1 16 GB):")
@@ -370,6 +398,8 @@ def _process_single_turn(
     speak_enabled: bool,
     no_deterministic: bool,
     quiet_badge: bool,
+    tts_model_override: Optional[str] = None,
+    tts_voice_override: Optional[str] = None,
     history: Optional[List[Message]] = None,
     prefix_output: str = "",
 ) -> int:
@@ -401,6 +431,8 @@ def _process_single_turn(
                     cmd.response,
                     language=cmd.language,
                     process_ms=elapsed_ms,
+                    tts_model_override=tts_model_override,
+                    tts_voice_override=tts_voice_override or os.environ.get("ANDY_ACTIVE_TTS_VOICE") or None,
                     show_badge=not quiet_badge,
                 )
             return 0
@@ -439,6 +471,8 @@ def _process_single_turn(
             answer,
             language=detect_language(answer, preferred=reply_lang),
             process_ms=elapsed_ms,
+            tts_model_override=tts_model_override,
+            tts_voice_override=tts_voice_override or os.environ.get("ANDY_ACTIVE_TTS_VOICE") or None,
             show_badge=not quiet_badge,
         )
     return 0
@@ -462,6 +496,8 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         speak_enabled=bool(args.speak),
         no_deterministic=bool(args.no_deterministic),
         quiet_badge=bool(args.quiet_badge),
+        tts_model_override=args.tts_model,
+        tts_voice_override=args.tts_voice,
     )
 
 
@@ -470,25 +506,83 @@ def _cmd_speak(args: argparse.Namespace) -> int:
     if not text:
         print("Error: teks kosong.", file=sys.stderr)
         return 1
-    tts = TrilingualTTS(backend=args.tts_backend)
+    tts = TrilingualTTS(backend=args.tts_backend, classai_model=args.tts_model)
     lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
     if args.out:
         out_path = Path(args.out)
         t0 = time.perf_counter()
-        if tts.backend == "piper" or out_path.suffix.lower() == ".wav":
+        if tts.backend == "classai":
+            resolved_lang, voice, meta = tts.synthesize_classai_to_file(
+                text,
+                language=lang_pref,
+                out_path=out_path,
+                model=args.tts_model,
+                voice=args.tts_voice,
+            )
+            synth_ms = (time.perf_counter() - t0) * 1000.0
+            print(f"[TTS · classai · saved · {resolved_lang} · {meta['model']}/{voice} · {synth_ms:.0f} ms] {out_path}")
+        elif tts.backend == "piper" or out_path.suffix.lower() == ".wav":
             resolved_lang, voice = tts.synthesize_piper_to_wav(text, language=lang_pref, out_wav=out_path)
             synth_ms = (time.perf_counter() - t0) * 1000.0
             print(f"[TTS · piper · saved · {resolved_lang} · {voice} · {synth_ms:.0f} ms] {out_path}")
         else:
-            resolved_lang, voice = tts.synthesize_to_file(text, language=lang_pref, out_path=out_path)
+            resolved_lang, voice = tts.synthesize_to_file(
+                text,
+                language=lang_pref,
+                out_path=out_path,
+                voice_override=args.tts_voice,
+            )
             synth_ms = (time.perf_counter() - t0) * 1000.0
             print(f"[TTS · edge-tts · saved · {resolved_lang} · {voice} · {synth_ms:.0f} ms] {out_path}")
         return 0
-    res = tts.speak(text, language=lang_pref)
+    res = tts.speak(
+        text,
+        language=lang_pref,
+        model_override=args.tts_model,
+        voice_override=args.tts_voice,
+    )
     print(
         f"[TTS · {res.backend} · {res.language} · {res.voice} · "
         f"loading TTS: {res.synth_ms:.0f} ms · audio: {res.play_ms:.0f} ms]"
     )
+    return 0
+
+
+def _cmd_voices(args: argparse.Namespace) -> int:
+    try:
+        items = list_classai_voices(model=args.model or None)
+    except Exception as exc:
+        print(f"Error membaca katalog ClassAI: {exc}", file=sys.stderr)
+        return 1
+
+    if not args.model:
+        print("Daftar Engine TTS aktif di ClassAI Router:")
+        print("=" * 56)
+        for item in items:
+            mid = item.get("model") or item.get("id") or "-"
+            name = item.get("name") or item.get("engine") or ""
+            print(f"- {mid:22s} {name}")
+        print("\nContoh lihat daftar suara pria ElevenLabs v4:")
+        print("  ./scripts/stive_hybrid.sh voices --model elevenlabs-v4 --gender pria")
+        return 0
+
+    gender_filter = (args.gender or "all").strip().lower()
+    search = (args.search or "").strip().lower()
+    filtered = []
+    for item in items:
+        g = str(item.get("gender") or "").lower()
+        name = str(item.get("name") or "")
+        vid = str(item.get("id") or "")
+        if gender_filter in ("pria", "wanita") and g != gender_filter:
+            continue
+        if search and search not in name.lower() and search not in vid.lower():
+            continue
+        filtered.append((name, g or "-", vid))
+
+    print(f"Suara '{args.model}' (menampilkan {len(filtered)} dari {len(items)}):")
+    print("=" * 72)
+    for name, g, vid in filtered:
+        print(f"- {name:20s} | {g:6s} | {vid}")
     return 0
 
 
@@ -555,7 +649,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
 
     print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
     print("  '/mode auto|ollama|classai', '/model <nama-model>' ('/model reset'),")
-    print("  '/lang auto|id|en|ja', '/speak on|off', '/tts auto|edge|piper'.")
+    print("  '/lang auto|id|en|ja|jv', '/speak on|off', '/tts auto|edge|classai|piper'.")
     print(
         f"Mode aktif: {mode} | bahasa: {lang_pref} | suara: {'ON' if speak_enabled else 'OFF'} | "
         f"lokal: {router.local_model} | cloud: {router.cloud_model}"
@@ -591,6 +685,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
         )
         if handled:
             tts.backend = os.environ.get("ANDY_TTS_BACKEND", tts.backend)
+            tts.classai_model = os.environ.get("CLASSAI_TTS_MODEL", tts.classai_model)
             if reply:
                 print(f"ANDY > {reply}")
             continue
@@ -742,9 +837,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     def _add_common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--engine", default=None, help="auto | ollama | classai")
-        p.add_argument("--model", default=None, help="Override nama model")
-        p.add_argument("--lang", default=None, help="auto | id | en | ja")
-        p.add_argument("--tts-backend", default=None, help="auto | edge | piper | say")
+        p.add_argument("--model", default=None, help="Override nama model LLM")
+        p.add_argument("--lang", default=None, help="auto | id | en | ja | jv")
+        p.add_argument("--tts-backend", default=None, help="auto | edge | classai | piper | say")
+        p.add_argument("--tts-model", default=None, help="Model TTS ClassAI (misal: elevenlabs-v4-turbo)")
+        p.add_argument("--tts-voice", default=None, help="Voice ID TTS override")
         p.add_argument("--speak", action="store_true", help="Bacakan jawaban ANDY dengan TTS")
         p.add_argument("--no-deterministic", action="store_true", help="Lewati router perintah cepat")
         p.add_argument("--quiet-badge", action="store_true", help="Sembunyikan badge tier/model")
@@ -767,12 +864,20 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(p_voice)
     p_voice.set_defaults(func=_cmd_voice)
 
-    p_speak = sub.add_parser("speak", help="Tes TTS langsung (ID/EN/JA)")
-    p_speak.add_argument("--lang", default=None, help="auto | id | en | ja")
-    p_speak.add_argument("--tts-backend", default=None, help="auto | edge | piper | say")
+    p_speak = sub.add_parser("speak", help="Tes TTS langsung (ID/EN/JA/JV)")
+    p_speak.add_argument("--lang", default=None, help="auto | id | en | ja | jv")
+    p_speak.add_argument("--tts-backend", default=None, help="auto | edge | classai | piper | say")
+    p_speak.add_argument("--tts-model", default=None, help="Model TTS ClassAI")
+    p_speak.add_argument("--tts-voice", default=None, help="Voice ID override")
     p_speak.add_argument("--out", default=None, help="Simpan hasil audio MP3/WAV ke path ini")
     p_speak.add_argument("text", nargs="+", help="Teks yang akan dibacakan")
     p_speak.set_defaults(func=_cmd_speak)
+
+    p_voices = sub.add_parser("voices", help="Lihat katalog engine & suara TTS di ClassAI Router")
+    p_voices.add_argument("--model", default=None, help="Misal: elevenlabs-v4 | elevenlabs-v4-turbo | openai-tts-mini")
+    p_voices.add_argument("--gender", default="all", help="all | pria | wanita")
+    p_voices.add_argument("--search", default=None, help="Filter nama atau ID suara")
+    p_voices.set_defaults(func=_cmd_voices)
 
     p_wt = sub.add_parser("warmup-tts", help="Unduh model Piper offline (suara cowok ID & EN)")
     p_wt.set_defaults(func=_cmd_warmup_tts)

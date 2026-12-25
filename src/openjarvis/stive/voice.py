@@ -1,15 +1,18 @@
-"""Trilingual voice pipeline (ID / EN / JA) for ANDY.
+"""Multilingual voice pipeline (ID / EN / JA / JV) for ANDY.
 
-Combines:
-- STT: local ``faster-whisper`` (default ``small``, ``int8``) with auto-detection.
-- TTS primary: ``edge-tts`` neural male voices (``id-ID-ArdiNeural``,
-  ``en-GB-RyanNeural``, ``ja-JP-KeitaNeural``) with fast retry settings.
-- TTS offline male fallback: local **Piper TTS** (``id_ID-news_tts-medium``,
-  ``en_GB-alan-medium``) cached under ``~/.openjarvis/piper-voices/``.
+Supports two primary male TTS options plus safe offline fallback:
+- Option 1 — ``edge`` (free): Microsoft Edge neural male voices
+  (``id-ID-ArdiNeural``, ``en-GB-RyanNeural``, ``ja-JP-KeitaNeural``,
+  ``jv-ID-DimasNeural``) with ``connect_timeout=15`` for stability.
+- Option 2 — ``classai`` (paid credits via ``router.classai.id/v1``):
+  OpenAI-compatible ``/v1/audio/speech`` supporting ``elevenlabs-v4``,
+  ``elevenlabs-v4-turbo`` (supports Javanese!), ``elevenlabs-flash``,
+  ``elevenlabs-v2``, ``openai-tts``, ``openai-tts-hd``, ``openai-tts-mini``.
+- Offline male fallback — ``piper`` (``en_GB-alan-medium`` British male;
+  Indonesian Piper default is empty because ``id_ID-news_tts-medium`` is female).
 - macOS ``say`` fallback: **male only** by default (``en`` → ``Daniel``). Female
   built-in voices (``Damayanti`` / ``Kyoko``) are blocked unless
   ``ANDY_TTS_ALLOW_FEMALE_SAY=true``.
-- Audio capture: ``sounddevice`` + ``soundfile`` 16 kHz mono WAV with simple VAD.
 """
 
 from __future__ import annotations
@@ -28,8 +31,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-SUPPORTED_LANGUAGES = ("id", "en", "ja")
-SUPPORTED_TTS_BACKENDS = ("auto", "edge", "piper", "say")
+import httpx
+
+SUPPORTED_LANGUAGES = ("id", "en", "ja", "jv")
+SUPPORTED_TTS_BACKENDS = ("auto", "edge", "classai", "piper", "say")
 
 _JAPANESE_CHAR_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]")
 _WORD_RE = re.compile(r"[a-zA-Z]+")
@@ -40,7 +45,7 @@ _ID_STOPWORDS = frozenset(
         "bisa", "ada", "ini", "itu", "dari", "dalam", "ke", "di", "pada", "sudah",
         "belum", "mau", "tolong", "cek", "buka", "jam", "berapa", "sekarang",
         "halo", "selamat", "pagi", "siang", "sore", "malam", "terima", "kasih",
-        "bagaimana", "kabar", "bos", "buatkan", "jelaskan", "apakah", "karena",
+        "bagaimana", "kabar", "buatkan", "jelaskan", "apakah", "karena",
         "tapi", "atau", "kalau", "bantu", "saja", "dong", "nih", "ya",
     }
 )
@@ -55,22 +60,55 @@ _EN_STOPWORDS = frozenset(
     }
 )
 
+# Distinctly Javanese tokens (avoid words shared heavily with Indonesian like "bisa"/"ya").
+_JV_STOPWORDS = frozenset(
+    {
+        "piye", "kabare", "matur", "nuwun", "sanget", "sugeng", "enjang", "dalu",
+        "sonten", "siang", "monggo", "nggih", "inggih", "sampun", "dereng", "kula",
+        "panjenengan", "pinten", "sakniki", "saiki", "menika", "niki", "basa",
+        "jawa", "jawi", "sampeyan", "kowe", "arep", "ora", "iso", "dinten",
+        "menapa", "wonten", "ingkang", "saged", "nderek", "nyuwun", "pangapunten",
+        "apik", "kabaripun",
+    }
+)
+
+_JV_PHRASE_RE = re.compile(
+    r"\b(?:sugeng\s+(?:enjang|dalu|sonten|siang)|matur\s+nuwun|piye\s+kabare|"
+    r"jam\s+pinten|tanggal\s+pinten|dinten\s+menapa|basa\s+jawa|kula\s+saged)\b",
+    re.IGNORECASE,
+)
+
+# Option 1: Free Microsoft Edge neural MALE voices for all 4 languages.
 _DEFAULT_EDGE_VOICES = {
     "id": "id-ID-ArdiNeural",
     "en": "en-GB-RyanNeural",
     "ja": "ja-JP-KeitaNeural",
+    "jv": "jv-ID-DimasNeural",
 }
 
+# Option 2: ClassAI Router TTS defaults (verified from GET /v1/audio/voices).
+_DEFAULT_CLASSAI_TTS_MODEL = "elevenlabs-v4-turbo"
+_DEFAULT_CLASSAI_VOICES = {
+    "id": "ilJnJWu5wu8Z5r0eYbLD",  # Ersa (pria)
+    "en": "JBFqnCBsd6RMkjVDRZzb",  # George (pria British)
+    "ja": "CwhRBWXzGAHq8TQ4Fs17",  # Roger (pria)
+    "jv": "lib:0a79ff07e9d778fd7f09b60e101b8132cc7d6835316ea59365f82c37c044e2d2:LxiqOV1uxBCgYTeitAHf",  # Bowo (pria)
+}
+_OPENAI_MALE_DEFAULT_VOICE = "onyx"
+
+# Offline Piper male voices only — id_ID-news_tts-medium is female, so left empty by default.
 _DEFAULT_PIPER_VOICES = {
-    "id": "id_ID-news_tts-medium",
+    "id": "",
     "en": "en_GB-alan-medium",
     "ja": "",
+    "jv": "",
 }
 
 _MACOS_SAY_VOICES = {
     "id": "Damayanti",  # female (blocked unless ANDY_TTS_ALLOW_FEMALE_SAY=true)
     "en": "Daniel",     # British male
     "ja": "Kyoko",      # female (blocked unless ANDY_TTS_ALLOW_FEMALE_SAY=true)
+    "jv": "Damayanti",  # female (blocked unless ANDY_TTS_ALLOW_FEMALE_SAY=true)
 }
 _MACOS_MALE_SAY_LANGS = frozenset({"en"})
 
@@ -94,6 +132,13 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def _normalize_classai_v1(base_url: str | None = None) -> str:
+    raw = (base_url or os.environ.get("CLASSAI_BASE_URL") or "https://router.classai.id/v1").strip().rstrip("/")
+    if not raw.endswith("/v1"):
+        raw = f"{raw}/v1"
+    return raw
+
+
 def default_piper_dir() -> Path:
     custom = os.environ.get("ANDY_PIPER_DIR", "").strip()
     if custom:
@@ -106,7 +151,7 @@ def piper_hf_paths(voice_name: str) -> tuple[str, str]:
     m = _PIPER_NAME_RE.match(voice_name.strip())
     if not m:
         raise ValueError(
-            f"Format nama voice Piper tidak valid: {voice_name!r} (contoh: id_ID-news_tts-medium)"
+            f"Format nama voice Piper tidak valid: {voice_name!r} (contoh: en_GB-alan-medium)"
         )
     lang, region, name, quality = m.groups()
     base = f"{lang}/{lang}_{region}/{name}/{quality}/{lang}_{region}-{name}-{quality}"
@@ -136,8 +181,33 @@ def download_piper_voice(voice_name: str, target_dir: Path | None = None) -> Pat
     return onnx_local
 
 
+def list_classai_voices(
+    *,
+    model: str | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+    timeout: float = 15.0,
+) -> list[dict[str, Any]]:
+    """Query ClassAI Router ``GET /v1/audio/voices`` (free, read-only)."""
+    key = (api_key or os.environ.get("CLASSAI_API_KEY") or "").strip()
+    if not key:
+        raise RuntimeError("CLASSAI_API_KEY belum diisi. Isi di configs/stive/.env.local terlebih dahulu.")
+    url = f"{_normalize_classai_v1(base_url)}/audio/voices"
+    params = {"model": model.strip()} if model and model.strip() else None
+    resp = httpx.get(
+        url,
+        params=params,
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    data = payload.get("data", []) if isinstance(payload, dict) else []
+    return [item for item in data if isinstance(item, dict)]
+
+
 def detect_language(text: str, preferred: str = "auto") -> str:
-    """Detect whether *text* is Indonesian (``id``), English (``en``), or Japanese (``ja``)."""
+    """Detect whether *text* is ``id``, ``en``, ``ja``, or ``jv`` (Javanese)."""
     pref = (preferred or "auto").strip().lower()
     if pref in SUPPORTED_LANGUAGES:
         return pref
@@ -147,22 +217,32 @@ def detect_language(text: str, preferred: str = "auto") -> str:
         return "id"
     if _JAPANESE_CHAR_RE.search(raw):
         return "ja"
+    if _JV_PHRASE_RE.search(raw):
+        return "jv"
 
     words = [w.lower() for w in _WORD_RE.findall(raw)]
     if not words:
         return "id"
+    jv_hits = sum(1 for w in words if w in _JV_STOPWORDS)
     id_hits = sum(1 for w in words if w in _ID_STOPWORDS)
     en_hits = sum(1 for w in words if w in _EN_STOPWORDS)
+    if jv_hits >= 1 and jv_hits >= id_hits and jv_hits >= en_hits:
+        # Exclude single ambiguous "siang" which is also Indonesian.
+        only_siang = jv_hits == 1 and "siang" in words
+        if not only_siang:
+            return "jv"
     if en_hits > id_hits:
         return "en"
     return "id"
 
 
 def normalize_whisper_lang(code: str | None) -> str:
-    """Map Whisper language codes onto ANDY's supported trio (id/en/ja)."""
+    """Map Whisper language codes onto ANDY's supported languages (id/en/ja/jv)."""
     lang = (code or "").strip().lower()
     if lang in SUPPORTED_LANGUAGES:
         return lang
+    if lang == "jw":
+        return "jv"
     if lang == "ms":
         return "id"
     return "id"
@@ -208,10 +288,11 @@ class SpeakResult:
     voice: str
     synth_ms: float
     play_ms: float
+    meta: dict[str, str] | None = None
 
 
 class TrilingualTTS:
-    """Text-to-speech engine supporting ID, EN, and JA with offline male Piper fallback."""
+    """Male-first TTS engine supporting ID, EN, JA, and JV (Option 1 Edge / Option 2 ClassAI)."""
 
     def __init__(
         self,
@@ -220,11 +301,22 @@ class TrilingualTTS:
         voice_id: str | None = None,
         voice_en: str | None = None,
         voice_ja: str | None = None,
+        voice_jv: str | None = None,
         rate: str | None = None,
+        classai_model: str | None = None,
+        classai_voice_id: str | None = None,
+        classai_voice_en: str | None = None,
+        classai_voice_ja: str | None = None,
+        classai_voice_jv: str | None = None,
+        classai_style: str | None = None,
+        classai_speed: float | None = None,
+        classai_base_url: str | None = None,
+        classai_api_key: str | None = None,
         piper_dir: Path | None = None,
         piper_voice_id: str | None = None,
         piper_voice_en: str | None = None,
         piper_voice_ja: str | None = None,
+        piper_voice_jv: str | None = None,
         allow_female_say: bool | None = None,
     ) -> None:
         raw_backend = (backend or os.environ.get("ANDY_TTS_BACKEND") or "auto").strip().lower()
@@ -233,7 +325,32 @@ class TrilingualTTS:
             "id": (voice_id or os.environ.get("ANDY_TTS_VOICE_ID") or _DEFAULT_EDGE_VOICES["id"]).strip(),
             "en": (voice_en or os.environ.get("ANDY_TTS_VOICE_EN") or _DEFAULT_EDGE_VOICES["en"]).strip(),
             "ja": (voice_ja or os.environ.get("ANDY_TTS_VOICE_JA") or _DEFAULT_EDGE_VOICES["ja"]).strip(),
+            "jv": (voice_jv or os.environ.get("ANDY_TTS_VOICE_JV") or _DEFAULT_EDGE_VOICES["jv"]).strip(),
         }
+        self.classai_base_url = _normalize_classai_v1(classai_base_url)
+        self.classai_api_key = (
+            classai_api_key if classai_api_key is not None else os.environ.get("CLASSAI_API_KEY", "")
+        ).strip()
+        self.classai_model = (
+            classai_model or os.environ.get("CLASSAI_TTS_MODEL") or _DEFAULT_CLASSAI_TTS_MODEL
+        ).strip()
+        self.classai_voices = {
+            "id": (classai_voice_id or os.environ.get("CLASSAI_TTS_VOICE_ID") or _DEFAULT_CLASSAI_VOICES["id"]).strip(),
+            "en": (classai_voice_en or os.environ.get("CLASSAI_TTS_VOICE_EN") or _DEFAULT_CLASSAI_VOICES["en"]).strip(),
+            "ja": (classai_voice_ja or os.environ.get("CLASSAI_TTS_VOICE_JA") or _DEFAULT_CLASSAI_VOICES["ja"]).strip(),
+            "jv": (classai_voice_jv or os.environ.get("CLASSAI_TTS_VOICE_JV") or _DEFAULT_CLASSAI_VOICES["jv"]).strip(),
+        }
+        self.classai_style = (
+            classai_style if classai_style is not None else os.environ.get("CLASSAI_TTS_STYLE", "natural")
+        ).strip()
+        if classai_speed is not None:
+            self.classai_speed = float(classai_speed)
+        else:
+            raw_speed = os.environ.get("CLASSAI_TTS_SPEED", "1.0").strip()
+            try:
+                self.classai_speed = float(raw_speed)
+            except ValueError:
+                self.classai_speed = 1.0
         self.piper_dir = Path(piper_dir) if piper_dir else default_piper_dir()
         self.piper_voices = {
             "id": (
@@ -251,6 +368,11 @@ class TrilingualTTS:
                 if piper_voice_ja is not None
                 else os.environ.get("ANDY_PIPER_VOICE_JA", _DEFAULT_PIPER_VOICES["ja"])
             ).strip(),
+            "jv": (
+                piper_voice_jv
+                if piper_voice_jv is not None
+                else os.environ.get("ANDY_PIPER_VOICE_JV", _DEFAULT_PIPER_VOICES["jv"])
+            ).strip(),
         }
         self.rate = (rate or os.environ.get("ANDY_TTS_RATE") or "+0%").strip()
         self.allow_female_say = (
@@ -263,6 +385,15 @@ class TrilingualTTS:
     def voice_for_language(self, lang: str) -> str:
         resolved = lang if lang in SUPPORTED_LANGUAGES else "id"
         return self.voices[resolved]
+
+    def classai_voice_for_language(self, lang: str, model: str | None = None) -> str:
+        resolved = lang if lang in SUPPORTED_LANGUAGES else "id"
+        active_model = (model or self.classai_model).strip().lower()
+        configured = self.classai_voices[resolved]
+        if active_model.startswith("openai-tts"):
+            if configured.startswith("lib:") or len(configured) >= 16:
+                return _OPENAI_MALE_DEFAULT_VOICE
+        return configured
 
     def piper_model_path(self, lang: str) -> Optional[Path]:
         resolved = lang if lang in SUPPORTED_LANGUAGES else "id"
@@ -293,12 +424,13 @@ class TrilingualTTS:
         *,
         language: str = "auto",
         out_path: Path,
+        voice_override: str | None = None,
     ) -> tuple[str, str]:
-        """Synthesize speech into an MP3 file using ``edge-tts``."""
+        """Option 1: Synthesize speech into an MP3 file using free ``edge-tts``."""
         import edge_tts
 
         resolved_lang = detect_language(text, preferred=language)
-        voice = self.voice_for_language(resolved_lang)
+        voice = (voice_override or self.voice_for_language(resolved_lang)).strip()
         spoken = clean_text_for_tts(text)
         if not spoken:
             raise ValueError("Teks kosong untuk disintesis.")
@@ -310,8 +442,8 @@ class TrilingualTTS:
                 spoken,
                 voice,
                 rate=self.rate,
-                connect_timeout=5,
-                receive_timeout=20,
+                connect_timeout=15,
+                receive_timeout=30,
                 max_retries=2,
                 retry_delay=0.5,
             )
@@ -319,6 +451,69 @@ class TrilingualTTS:
 
         asyncio.run(_save())
         return resolved_lang, voice
+
+    def synthesize_classai_to_file(
+        self,
+        text: str,
+        *,
+        language: str = "auto",
+        out_path: Path,
+        model: str | None = None,
+        voice: str | None = None,
+        style: str | None = None,
+        speed: float | None = None,
+        client: httpx.Client | None = None,
+    ) -> tuple[str, str, dict[str, str]]:
+        """Option 2: Synthesize speech via ClassAI Router ``POST /v1/audio/speech``."""
+        api_key = (self.classai_api_key or os.environ.get("CLASSAI_API_KEY", "")).strip()
+        if not api_key:
+            raise RuntimeError(
+                "CLASSAI_API_KEY belum diisi. Isi di configs/stive/.env.local untuk memakai TTS ClassAI."
+            )
+        resolved_lang = detect_language(text, preferred=language)
+        active_model = (model or self.classai_model).strip()
+        active_voice = (voice or self.classai_voice_for_language(resolved_lang, model=active_model)).strip()
+        spoken = clean_text_for_tts(text)
+        if not spoken:
+            raise ValueError("Teks kosong untuk disintesis.")
+
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        resp_fmt = "wav" if out_path.suffix.lower() == ".wav" else "mp3"
+
+        payload: dict[str, Any] = {
+            "model": active_model,
+            "voice": active_voice,
+            "input": spoken,
+            "response_format": resp_fmt,
+        }
+        chosen_speed = self.classai_speed if speed is None else float(speed)
+        if 0.7 <= chosen_speed <= 1.2 and chosen_speed != 1.0:
+            payload["speed"] = chosen_speed
+        chosen_style = self.classai_style if style is None else style.strip()
+        if chosen_style and active_model.startswith("elevenlabs"):
+            payload["style"] = chosen_style
+
+        url = f"{self.classai_base_url}/audio/speech"
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        if client is not None:
+            resp = client.post(url, json=payload, headers=headers)
+        else:
+            with httpx.Client(timeout=60.0) as tmp_client:
+                resp = tmp_client.post(url, json=payload, headers=headers)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"ClassAI TTS HTTP {resp.status_code}: {resp.text.strip()[:300]}")
+
+        out_path.write_bytes(resp.content)
+        meta: dict[str, str] = {"model": active_model}
+        for hdr in ("x-classai-characters", "x-classai-cost-micro-rp"):
+            val = resp.headers.get(hdr)
+            if val:
+                meta[hdr] = val
+        return resolved_lang, active_voice, meta
 
     def _load_piper_voice(self, model_path: Path) -> Any:
         key = str(model_path.resolve())
@@ -338,14 +533,13 @@ class TrilingualTTS:
         language: str = "auto",
         out_wav: Path,
     ) -> tuple[str, str]:
-        """Synthesize offline male speech into a WAV file using Piper TTS."""
+        """Synthesize offline speech into a WAV file using local Piper TTS."""
         resolved_lang = detect_language(text, preferred=language)
         model_path = self.piper_model_path(resolved_lang)
         if model_path is None:
-            name = self.piper_voices.get(resolved_lang, "") or "(belum diset)"
+            name = self.piper_voices.get(resolved_lang, "") or "(tidak diset — hindari suara wanita)"
             raise FileNotFoundError(
-                f"Model Piper offline untuk bahasa '{resolved_lang}' ({name}) belum terpasang. "
-                "Jalankan './scripts/stive_hybrid.sh warmup-tts'."
+                f"Model Piper offline pria untuk '{resolved_lang}' ({name}) belum tersedia."
             )
         spoken = clean_text_for_tts(text)
         if not spoken:
@@ -362,7 +556,6 @@ class TrilingualTTS:
             raise RuntimeError("Pemutaran audio bawaan saat ini hanya dikonfigurasi untuk macOS (afplay).")
         subprocess.run(["afplay", str(path)], check=True, shell=False)
 
-    # Keep alias for existing callers/tests.
     def _play_mp3(self, path: Path) -> None:
         self._play_audio(path)
 
@@ -376,16 +569,53 @@ class TrilingualTTS:
             return "default"
         return voice
 
-    def speak(self, text: str, *, language: str = "auto") -> SpeakResult:
-        """Speak *text* aloud with chain ``edge-tts`` → offline male ``piper`` → male ``say``."""
+    def speak(
+        self,
+        text: str,
+        *,
+        language: str = "auto",
+        model_override: str | None = None,
+        voice_override: str | None = None,
+    ) -> SpeakResult:
+        """Speak *text* aloud with male-only defaults across all backends."""
         resolved_lang = detect_language(text, preferred=language)
         spoken = clean_text_for_tts(text)
         if not spoken:
             return SpeakResult(backend="none", language=resolved_lang, voice="", synth_ms=0.0, play_ms=0.0)
 
-        # 1. Primary: edge-tts (unless user explicitly requested piper or say)
-        if self.backend in ("edge", "auto"):
+        # Option 2: ClassAI Router TTS (explicitly selected)
+        if self.backend == "classai":
             tmp_mp3: Optional[Path] = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+                    tmp_mp3 = Path(tf.name)
+                t_synth = time.perf_counter()
+                _, voice, meta = self.synthesize_classai_to_file(
+                    spoken,
+                    language=resolved_lang,
+                    out_path=tmp_mp3,
+                    model=model_override,
+                    voice=voice_override,
+                )
+                synth_ms = (time.perf_counter() - t_synth) * 1000.0
+                t_play = time.perf_counter()
+                self._play_audio(tmp_mp3)
+                play_ms = (time.perf_counter() - t_play) * 1000.0
+                return SpeakResult(
+                    backend="classai",
+                    language=resolved_lang,
+                    voice=f"{meta['model']}/{voice}",
+                    synth_ms=synth_ms,
+                    play_ms=play_ms,
+                    meta=meta,
+                )
+            finally:
+                if tmp_mp3 is not None:
+                    tmp_mp3.unlink(missing_ok=True)
+
+        # Option 1: free edge-tts neural male voices (also first in "auto")
+        if self.backend in ("edge", "auto"):
+            tmp_mp3 = None
             try:
                 with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
                     tmp_mp3 = Path(tf.name)
@@ -394,6 +624,7 @@ class TrilingualTTS:
                     spoken,
                     language=resolved_lang,
                     out_path=tmp_mp3,
+                    voice_override=voice_override,
                 )
                 synth_ms = (time.perf_counter() - t_synth) * 1000.0
                 t_play = time.perf_counter()
@@ -413,7 +644,7 @@ class TrilingualTTS:
                 if tmp_mp3 is not None:
                     tmp_mp3.unlink(missing_ok=True)
 
-        # 2. Offline male neural fallback: Piper TTS
+        # Offline male neural fallback (Piper — configured for male EN by default; ID left blank)
         if self.backend in ("piper", "auto"):
             tmp_wav: Optional[Path] = None
             try:
@@ -443,7 +674,7 @@ class TrilingualTTS:
                 if tmp_wav is not None:
                     tmp_wav.unlink(missing_ok=True)
 
-        # 3. Last resort: macOS say (male voices only unless explicitly allowed)
+        # Last resort: macOS say (male voices only unless explicitly allowed)
         if self.backend == "say" or resolved_lang in _MACOS_MALE_SAY_LANGS or self.allow_female_say:
             t_play = time.perf_counter()
             say_voice = self._speak_macos_say(spoken, resolved_lang)
@@ -456,7 +687,6 @@ class TrilingualTTS:
                 play_ms=play_ms,
             )
 
-        # Never silently switch to female built-in Damayanti / Kyoko.
         return SpeakResult(
             backend="none",
             language=resolved_lang,
@@ -609,6 +839,7 @@ __all__ = [
     "default_piper_dir",
     "detect_language",
     "download_piper_voice",
+    "list_classai_voices",
     "normalize_whisper_lang",
     "piper_hf_paths",
     "record_until_silence",

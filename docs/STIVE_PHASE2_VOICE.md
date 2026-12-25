@@ -1,61 +1,48 @@
-# ANDY Fase 2 — Trilingual Voice Pipeline (ID · EN · JA)
+# ANDY Fase 2 — Voice Pipeline 4 Bahasa (ID · EN · JA · JV / Basa Jawa)
 
-Fase 2 menambahkan dukungan **suara & teks 3 bahasa** ke ANDY tanpa memodifikasi file inti upstream OpenJarvis (`pyproject.toml`, `uv.lock`, dan `src/openjarvis/speech/` tetap bersih).
+Mendukung **2 pilihan TTS utama (100% suara pria)** tanpa menyentuh file inti upstream OpenJarvis:
 
----
-
-## Komponen Voice Stack
-
-| Layer | Paket / Tool | Default | Catatan |
-| :--- | :--- | :--- | :--- |
-| **STT (Offline)** | `faster-whisper` (`ctranslate2` + `int8`) | `small` (~480 MB) | Multilingual `id`, `en`, `ja` (auto-detect) |
-| **TTS (Utama)** | `edge-tts` (neural voice gratis) | `id-ID-ArdiNeural` · `en-GB-RyanNeural` · `ja-JP-KeitaNeural` | Gaya pria Jarvis, ganti suara otomatis per bahasa |
-| **TTS (Fallback Offline Cowok)** | `piper-tts` (ONNX lokal) | `id_ID-news_tts-medium` · `en_GB-alan-medium` | 100% offline, sangat cepat (~0.15–0.45 dtk), tanpa fallback suara cewek |
-| **TTS (Cadangan macOS `say`)** | macOS `say` | `Daniel` (`en_GB`) | Suara cewek (`Damayanti`/`Kyoko`) diblokir default (`ANDY_TTS_ALLOW_FEMALE_SAY=false`) |
-| **Audio Playback** | macOS `afplay` | Built-in | Putar MP3 native |
-| **Mic Capture** | `sounddevice` + `soundfile` | 16 kHz mono WAV | Push-to-Talk dengan VAD hening otomatis |
-
----
-
-## Parameter di `configs/stive/.env.local`
-
-```env
-ANDY_LANGUAGE=auto                   # auto | id | en | ja
-ANDY_STT_MODEL=small                 # base | small | medium
-ANDY_STT_COMPUTE_TYPE=int8
-ANDY_TTS_BACKEND=auto                # auto | edge | say
-ANDY_TTS_VOICE_ID=id-ID-ArdiNeural
-ANDY_TTS_VOICE_EN=en-GB-RyanNeural
-ANDY_TTS_VOICE_JA=ja-JP-KeitaNeural
-ANDY_TTS_RATE=+0%
-ANDY_VAD_THRESHOLD=0.015
-```
+- **Opsi 1 — `edge` (Gratis):**
+  - `id`: `id-ID-ArdiNeural` (pria)
+  - `en`: `en-GB-RyanNeural` (pria British)
+  - `ja`: `ja-JP-KeitaNeural` (pria)
+  - `jv` (Jawa): `jv-ID-DimasNeural` (pria)
+  - Menggunakan `connect_timeout=15` agar tidak mudah timeout.
+- **Opsi 2 — `classai` (Kredit `router.classai.id/v1/audio/speech`):**
+  - Mendukung `elevenlabs-v4`, `elevenlabs-v4-turbo` *(dukungan **Bahasa Jawa** native!)*, `elevenlabs-flash`, `elevenlabs-v2`, `openai-tts`, `openai-tts-hd`, `openai-tts-mini`.
+  - Default pria: ID `Ersa`, EN `George`, JA `Roger`, JV `Bowo` (otomatis `onyx` saat memakai `openai-tts*`).
+  - Cek seluruh suara tersedia secara gratis via `./scripts/stive_hybrid.sh voices`.
+- **Fallback Offline Pria:**
+  - `en`: Piper `en_GB-alan-medium` → macOS `Daniel` (pria British).
+  - `id` / `jv` / `ja`: **suara wanita bawaan (`Damayanti`, `Kyoko`, `id_ID-news_tts-medium`) dinonaktifkan default** (`ANDY_TTS_ALLOW_FEMALE_SAY=false`) agar suara ANDY tidak pernah mendadak berubah jadi wanita.
 
 ---
 
-## Perintah Voice & Trilingual
+## Perintah Penting
 
 ```bash
-# Cek status Ollama, ClassAI, STT/TTS, dan suara 3 bahasa
+# Cek status semua backend (Ollama, ClassAI, STT, TTS Opsi 1 & Opsi 2)
 ./scripts/stive_hybrid.sh status
 
-# Tes TTS 3 bahasa langsung keluar di speaker MacBook
-./scripts/stive_hybrid.sh speak --lang id "Halo Bos, ANDY siap membantu."
-./scripts/stive_hybrid.sh speak --lang en "Good evening, Sir. All systems are online."
-./scripts/stive_hybrid.sh speak --lang ja "こんばんは。アンディです。いつでも準備できています。"
+# Lihat katalog engine & daftar suara pria ElevenLabs v4 di ClassAI (GRATIS, read-only)
+./scripts/stive_hybrid.sh voices
+./scripts/stive_hybrid.sh voices --model elevenlabs-v4 --gender pria
+./scripts/stive_hybrid.sh voices --model elevenlabs-v4 --gender pria --search bowo
 
-# Perintah cepat deterministik (0 token) di 3 bahasa
-./scripts/stive_hybrid.sh ask "jam berapa sekarang"
-./scripts/stive_hybrid.sh ask "what time is it"
-./scripts/stive_hybrid.sh ask "今何時"
-./scripts/stive_hybrid.sh ask "ステータス確認"
+# Opsi 1 (Gratis — edge-tts pria, termasuk Basa Jawa)
+./scripts/stive_hybrid.sh speak --tts-backend edge --lang id "Halo Bos, ANDY siap membantu."
+./scripts/stive_hybrid.sh speak --tts-backend edge --lang jv "Sugeng enjang Bos, kula ANDY."
+./scripts/stive_hybrid.sh voice --tts-backend edge
 
-# Chat teks dengan balasan bersuara
-./scripts/stive_hybrid.sh chat --speak
-
-# Sesi suara Push-to-Talk penuh (tekan Enter untuk bicara)
-./scripts/stive_hybrid.sh voice
+# Opsi 2 (ClassAI Router — ElevenLabs v4 Turbo / OpenAI TTS)
+./scripts/stive_hybrid.sh speak --tts-backend classai --lang id "Halo Bos, ini suara ElevenLabs v4."
+./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model elevenlabs-v4-turbo --lang jv "Sugeng enjang Bos."
+./scripts/stive_hybrid.sh speak --tts-backend classai --tts-model openai-tts-mini --tts-voice onyx --lang id "Halo Bos."
+./scripts/stive_hybrid.sh voice --tts-backend classai
 ```
 
-### Catatan Izin Mikrofon macOS
-Saat pertama kali menjalankan `./scripts/stive_hybrid.sh voice`, macOS akan meminta izin akses **Microphone** untuk aplikasi Terminal / IDE. Aktifkan di **System Settings → Privacy & Security → Microphone** jika sebelumnya ditolak.
+### Slash Command di dalam `chat` / `voice`
+- `/tts auto|edge|classai|piper|say` — pindah Opsi 1 / Opsi 2 langsung saat ngobrol
+- `/tts-model elevenlabs-v4-turbo` (atau `openai-tts-mini`)
+- `/tts-voice <voice_id>`
+- `/lang auto|id|en|ja|jv`

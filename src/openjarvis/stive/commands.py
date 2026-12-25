@@ -131,11 +131,12 @@ _MACOS_APP_DIRS = (
 # ── Intent regexes (ID / EN / JA) ──────────────────────────────────────────
 
 _TIME_RE = re.compile(
-    r"^(?:(?:halo|hey|hi)\s+andy[,!\s]+|andy[,!\s]+)?"
-    r"(?:(?:sekarang|hari\s+ini)\s+)?(?:jam\s+berapa|pukul\s+berapa|tanggal\s+berapa|hari\s+apa|"
+    r"^(?:(?:halo|hey|hi|sugeng\s+enjang)\s+andy[,!\s]+|andy[,!\s]+)?"
+    r"(?:(?:sekarang|hari\s+ini|sakniki|saiki)\s+)?(?:jam\s+berapa|pukul\s+berapa|tanggal\s+berapa|hari\s+apa|"
+    r"jam\s+pinten|tanggal\s+pinten|dinten\s+menapa|"
     r"what\s+time(?:\s+is\s+it)?|what(?:'s|\s+is)\s+the\s+date|what\s+day\s+is\s+it(?:\s+today)?|current\s+time|"
     r"今何時(?:ですか)?|いまなんじ(?:ですか)?|今日は何日(?:ですか)?|日付を教えて)"
-    r"(?:\s+sekarang|\s+hari\s+ini|\s+ya|\s+now|\s+today)?[\s?!.。？]*$",
+    r"(?:\s+sekarang|\s+hari\s+ini|\s+sakniki|\s+saiki|\s+ya|\s+now|\s+today)?[\s?!.。？]*$",
     re.IGNORECASE,
 )
 
@@ -318,6 +319,13 @@ def _format_datetime(tz_name: str, lang: str) -> str:
     if lang == "ja":
         day_ja = _JAPANESE_DAYS[now.weekday()]
         return f"現在 {now.year}年{now.month}月{now.day}日（{day_ja}）{now:%H:%M:%S} {tz_label} です。"
+    if lang == "jv":
+        _jv_days = {
+            0: "Senen", 1: "Selasa", 2: "Rebo", 3: "Kemis",
+            4: "Jemuwah", 5: "Setu", 6: "Ahad",
+        }
+        bulan = _INDONESIAN_MONTHS[now.month]
+        return f"Sakniki dinten {_jv_days[now.weekday()]}, {now.day} {bulan} {now.year}, jam {now:%H:%M:%S} {tz_label}, Bos."
     hari = _INDONESIAN_DAYS[now.weekday()]
     bulan = _INDONESIAN_MONTHS[now.month]
     return f"Sekarang hari {hari}, {now.day} {bulan} {now.year} pukul {now:%H:%M:%S} {tz_label}, Bos."
