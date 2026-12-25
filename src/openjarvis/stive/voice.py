@@ -33,8 +33,65 @@ from typing import Any, Optional
 
 import httpx
 
+DEFAULT_LANGUAGE = "id"
 SUPPORTED_LANGUAGES = ("id", "en", "ja", "jv")
+LANGUAGE_CHOICES = ("id", "auto", "en", "ja", "jv")
+LANGUAGE_LABELS: dict[str, str] = {
+    "id": "Bahasa Indonesia (terkunci, STT akurat)",
+    "auto": "Multi-bahasa (auto-deteksi ID / EN / JA / JV)",
+    "en": "English (terkunci)",
+    "ja": "日本語 / Jepang (terkunci)",
+    "jv": "Basa Jawa (terkunci)",
+}
+_LANGUAGE_ALIASES: dict[str, str] = {
+    "id": "id",
+    "indo": "id",
+    "indonesia": "id",
+    "indonesian": "id",
+    "en": "en",
+    "eng": "en",
+    "english": "en",
+    "inggris": "en",
+    "ja": "ja",
+    "jp": "ja",
+    "japanese": "ja",
+    "jepang": "ja",
+    "jv": "jv",
+    "jw": "jv",
+    "java": "jv",
+    "jawa": "jv",
+    "javanese": "jv",
+    "auto": "auto",
+    "multi": "auto",
+    "multibahasa": "auto",
+    "multi-bahasa": "auto",
+    "multilingual": "auto",
+}
 SUPPORTED_TTS_BACKENDS = ("auto", "edge", "classai", "piper", "say")
+
+
+def normalize_language_preference(raw: str | None) -> Optional[str]:
+    """Normalize a language code or alias into ``id|en|ja|jv|auto`` or ``None``."""
+    key = (raw or "").strip().lower()
+    if not key:
+        return None
+    return _LANGUAGE_ALIASES.get(key)
+
+
+def language_label(code: str) -> str:
+    """Return a human-readable Indonesian label for a language code."""
+    norm = normalize_language_preference(code) or DEFAULT_LANGUAGE
+    return LANGUAGE_LABELS.get(norm, norm)
+
+
+def to_whisper_lang(language: str | None) -> Optional[str]:
+    """Map ANDY language preference to ``faster-whisper`` code (``jw`` for Javanese, ``None`` for auto)."""
+    norm = normalize_language_preference(language)
+    if norm is None or norm == "auto":
+        return None
+    if norm == "jv":
+        return "jw"
+    return norm
 
 _JAPANESE_CHAR_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]")
 _WORD_RE = re.compile(r"[a-zA-Z]+")
@@ -743,11 +800,10 @@ class TrilingualSTT:
         self,
         audio_path: Path,
         *,
-        language: str = "auto",
+        language: str = DEFAULT_LANGUAGE,
     ) -> TranscriptionResult:
         model = self._ensure_model()
-        pref = (language or "auto").strip().lower()
-        whisper_lang = pref if pref in SUPPORTED_LANGUAGES else None
+        whisper_lang = to_whisper_lang(language)
         segments, info = model.transcribe(
             str(audio_path),
             language=whisper_lang,
@@ -755,7 +811,7 @@ class TrilingualSTT:
             beam_size=5,
         )
         text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
-        detected = normalize_whisper_lang(whisper_lang or getattr(info, "language", "id"))
+        detected = normalize_whisper_lang(whisper_lang or getattr(info, "language", DEFAULT_LANGUAGE))
         prob = float(getattr(info, "language_probability", 1.0) or 0.0)
         return TranscriptionResult(text=text, language=detected, probability=prob)
 
@@ -829,6 +885,9 @@ def record_until_silence(
 
 
 __all__ = [
+    "DEFAULT_LANGUAGE",
+    "LANGUAGE_CHOICES",
+    "LANGUAGE_LABELS",
     "SUPPORTED_LANGUAGES",
     "SUPPORTED_TTS_BACKENDS",
     "SpeakResult",
@@ -839,9 +898,12 @@ __all__ = [
     "default_piper_dir",
     "detect_language",
     "download_piper_voice",
+    "language_label",
     "list_classai_voices",
+    "normalize_language_preference",
     "normalize_whisper_lang",
     "piper_hf_paths",
     "record_until_silence",
+    "to_whisper_lang",
     "voice_dependency_status",
 ]

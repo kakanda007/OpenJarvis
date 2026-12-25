@@ -49,7 +49,7 @@ enabled = true
 [speech]
 backend = "auto"
 model = "small"
-language = ""
+language = "__ANDY_SPEECH_LANG__"
 device = "auto"
 compute_type = "int8"
 # Untuk 3 bahasa (ID/EN/JA), pipeline ANDY memakai edge-tts + fallback offline macOS say

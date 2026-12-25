@@ -23,7 +23,7 @@ fi
 
 ANDY_NAME="${ANDY_NAME:-ANDY}"
 ANDY_ROUTING_MODE="${ANDY_ROUTING_MODE:-auto}"
-ANDY_LANGUAGE="${ANDY_LANGUAGE:-auto}"
+ANDY_LANGUAGE="${ANDY_LANGUAGE:-id}"
 ANDY_STT_MODEL="${ANDY_STT_MODEL:-small}"
 ANDY_STT_COMPUTE_TYPE="${ANDY_STT_COMPUTE_TYPE:-int8}"
 ANDY_TTS_BACKEND="${ANDY_TTS_BACKEND:-auto}"
@@ -70,6 +70,9 @@ Penggunaan:
 
   ./scripts/stive_hybrid.sh status
       Cek status Ollama, model, ClassAI Router, Voice stack, dan persona ANDY.
+
+  ./scripts/stive_hybrid.sh lang [show|id|en|ja|jv|auto|multi]
+      Lihat atau ubah bahasa default permanen (default: id; auto/multi = multi-bahasa).
 
   ./scripts/stive_hybrid.sh route [opsi] "pertanyaan"
       Simulasi keputusan routing dan deteksi bahasa (tanpa memanggil LLM).
@@ -120,7 +123,7 @@ Opsi parameter:
   --model <model>         Pilih model cloud / target
   --local-model <model>   Override LOCAL_OLLAMA_MODEL
   --engine <engine>       auto | ollama | classai
-  --lang <lang>           auto | id | en | ja | jv
+  --lang <lang>           id (default) | auto/multi | en | ja | jv
   --tts-backend <name>    auto | edge | classai | piper | say
   --tts-model <model>     Model TTS ClassAI (elevenlabs-v4-turbo, openai-tts-mini, dll.)
   --tts-voice <id>        Voice ID TTS override
@@ -283,6 +286,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 export ANDY_NAME
+export ANDY_ENV_FILE="${ENV_FILE}"
 export ANDY_ROUTING_MODE
 export ANDY_LANGUAGE
 export ANDY_STT_MODEL
@@ -358,7 +362,14 @@ case "${SUBCMD}" in
     else
       DEFAULT_MODEL="${LOCAL_OLLAMA_MODEL}"
     fi
-    export TEMPLATE_FILE CONFIG_OUT PERSONA_PATH DEFAULT_MODEL TARGET_ENGINE
+    if [[ "${ANDY_LANGUAGE}" == "auto" || "${ANDY_LANGUAGE}" == "multi" ]]; then
+      ANDY_SPEECH_LANG=""
+    elif [[ "${ANDY_LANGUAGE}" == "jv" ]]; then
+      ANDY_SPEECH_LANG="jw"
+    else
+      ANDY_SPEECH_LANG="${ANDY_LANGUAGE}"
+    fi
+    export TEMPLATE_FILE CONFIG_OUT PERSONA_PATH DEFAULT_MODEL TARGET_ENGINE ANDY_SPEECH_LANG
 
     mkdir -p "$(dirname "${CONFIG_OUT}")"
     ${PY_BIN} - <<'PY'
@@ -374,6 +385,7 @@ replacements = {
     "__LOCAL_OLLAMA_MODEL__": os.environ["LOCAL_OLLAMA_MODEL"],
     "__PERSONA_PATH__": os.environ["PERSONA_PATH"],
     "__JARVIS_TIMEZONE__": os.environ["JARVIS_TIMEZONE"],
+    "__ANDY_SPEECH_LANG__": os.environ["ANDY_SPEECH_LANG"],
 }
 for key, val in replacements.items():
     template = template.replace(key, val)
@@ -443,6 +455,9 @@ PY
     ;;
   status)
     exec ${PY_BIN} -m openjarvis.stive.cli status
+    ;;
+  lang)
+    exec ${PY_BIN} -m openjarvis.stive.cli lang ${POSITIONAL[@]+"${POSITIONAL[@]}"}
     ;;
   route)
     exec ${PY_BIN} -m openjarvis.stive.cli route ${ANDY_FLAGS[@]+"${ANDY_FLAGS[@]}"} ${POSITIONAL[@]+"${POSITIONAL[@]}"}

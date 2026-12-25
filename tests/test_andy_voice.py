@@ -250,3 +250,109 @@ def test_classai_tts_synthesis_mock_and_openai_male_default(tmp_path=None):
         assert body["voice"] == voice
         assert body["response_format"] == "mp3"
         assert meta.get("x-classai-characters") == "24"
+
+
+def test_default_language_is_id_and_whisper_mapping():
+    from openjarvis.stive.voice import (
+        DEFAULT_LANGUAGE,
+        normalize_language_preference,
+        to_whisper_lang,
+    )
+
+    assert DEFAULT_LANGUAGE == "id"
+    assert normalize_language_preference("id") == "id"
+    assert normalize_language_preference("indonesia") == "id"
+    assert normalize_language_preference("inggris") == "en"
+    assert normalize_language_preference("jepang") == "ja"
+    assert normalize_language_preference("jawa") == "jv"
+    assert normalize_language_preference("multi") == "auto"
+    assert normalize_language_preference("multibahasa") == "auto"
+    assert normalize_language_preference("auto") == "auto"
+    assert normalize_language_preference("unknown_lang") is None
+
+    assert to_whisper_lang("id") == "id"
+    assert to_whisper_lang("en") == "en"
+    assert to_whisper_lang("ja") == "ja"
+    assert to_whisper_lang("jv") == "jw"
+    assert to_whisper_lang("auto") is None
+    assert to_whisper_lang("multi") is None
+
+
+def test_save_default_language_preserves_other_env_lines(tmp_path):
+    import os
+    from openjarvis.stive.cli import get_default_language, save_default_language
+
+    env_file = tmp_path / ".env.local"
+    env_file.write_text(
+        "CLASSAI_API_KEY=sk_test_preserve_me\n"
+        "ANDY_ROUTING_MODE=auto\n",
+        encoding="utf-8",
+    )
+    prev_env = os.environ.get("ANDY_LANGUAGE")
+    try:
+        saved, path = save_default_language("id", env_file=env_file)
+        assert saved == "id" and path == env_file
+        text1 = env_file.read_text(encoding="utf-8")
+        assert "CLASSAI_API_KEY=sk_test_preserve_me" in text1
+        assert "ANDY_ROUTING_MODE=auto" in text1
+        assert "ANDY_LANGUAGE=id" in text1
+        assert get_default_language(env_file) == "id"
+
+        saved2, _ = save_default_language("multi", env_file=env_file)
+        assert saved2 == "auto"
+        text2 = env_file.read_text(encoding="utf-8")
+        assert "CLASSAI_API_KEY=sk_test_preserve_me" in text2
+        assert "ANDY_LANGUAGE=auto" in text2
+        assert text2.count("ANDY_LANGUAGE=") == 1
+        assert get_default_language(env_file) == "auto"
+    finally:
+        if prev_env is None:
+            os.environ.pop("ANDY_LANGUAGE", None)
+        else:
+            os.environ["ANDY_LANGUAGE"] = prev_env
+
+
+def test_chat_slash_lang_multi_and_default_persist(tmp_path):
+    import os
+    from openjarvis.stive.cli import get_default_language
+
+    env_file = tmp_path / ".env.local"
+    env_file.write_text("CLASSAI_API_KEY=sk_test_keep\nANDY_LANGUAGE=id\n", encoding="utf-8")
+    router = HybridRouter(
+        local_model="qwen2.5:3b",
+        cloud_model="claude-sonnet-5.5",
+        routing_mode="auto",
+        ollama_health_fn=lambda: True,
+        classai_health_fn=lambda: True,
+    )
+    prev_env = os.environ.get("ANDY_LANGUAGE")
+    try:
+        handled, mode, override, lang, speak, reply = _handle_chat_slash_command(
+            "/lang multi",
+            mode="auto",
+            model_override=None,
+            router=router,
+            lang="id",
+            speak_enabled=False,
+            env_file=env_file,
+        )
+        assert handled and lang == "auto" and "Multi-bahasa" in (reply or "")
+        assert get_default_language(env_file) == "id"
+
+        handled, mode, override, lang, speak, reply = _handle_chat_slash_command(
+            "/lang default en",
+            mode=mode,
+            model_override=override,
+            router=router,
+            lang=lang,
+            speak_enabled=speak,
+            env_file=env_file,
+        )
+        assert handled and lang == "en" and "permanen" in (reply or "")
+        assert get_default_language(env_file) == "en"
+        assert "CLASSAI_API_KEY=sk_test_keep" in env_file.read_text(encoding="utf-8")
+    finally:
+        if prev_env is None:
+            os.environ.pop("ANDY_LANGUAGE", None)
+        else:
+            os.environ["ANDY_LANGUAGE"] = prev_env

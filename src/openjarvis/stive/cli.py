@@ -26,6 +26,8 @@ from openjarvis.stive.face import AndyFaceEngine
 from openjarvis.stive.memory import AndyMemoryStore
 from openjarvis.stive.router import HybridRouter, RouteDecision, strip_route_prefix
 from openjarvis.stive.voice import (
+    DEFAULT_LANGUAGE,
+    LANGUAGE_CHOICES,
     SUPPORTED_LANGUAGES,
     SUPPORTED_TTS_BACKENDS,
     TrilingualSTT,
@@ -33,7 +35,9 @@ from openjarvis.stive.voice import (
     default_piper_dir,
     detect_language,
     download_piper_voice,
+    language_label,
     list_classai_voices,
+    normalize_language_preference,
     record_until_silence,
     voice_dependency_status,
 )
@@ -52,12 +56,73 @@ def _repo_dir() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
+def _default_env_file() -> Path:
+    custom = os.environ.get("ANDY_ENV_FILE", "").strip()
+    if custom:
+        return Path(custom).expanduser()
+    return _repo_dir() / "configs" / "stive" / ".env.local"
+
+
+def get_default_language(env_file: Path | None = None) -> str:
+    """Read the persisted default language from ``.env.local`` or env, defaulting to ``id``."""
+    target = env_file or _default_env_file()
+    if target.is_file():
+        for line in target.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("ANDY_LANGUAGE="):
+                val = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                norm = normalize_language_preference(val)
+                if norm is not None:
+                    return norm
+    return normalize_language_preference(os.environ.get("ANDY_LANGUAGE")) or DEFAULT_LANGUAGE
+
+
+def save_default_language(lang: str, env_file: Path | None = None) -> tuple[str, Path]:
+    """Persist ``ANDY_LANGUAGE`` in ``.env.local`` without touching any other settings."""
+    canonical = normalize_language_preference(lang)
+    if canonical is None:
+        raise ValueError(
+            f"Bahasa tidak valid: {lang!r}. Pilihan: id, auto/multi, en, ja, jv."
+        )
+    target = env_file or _default_env_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file():
+        raw_text = target.read_text(encoding="utf-8")
+    else:
+        example = _repo_dir() / "configs" / "stive" / ".env.example"
+        raw_text = example.read_text(encoding="utf-8") if example.is_file() else ""
+
+    lines = raw_text.splitlines()
+    replaced = False
+    new_lines: list[str] = []
+    for line in lines:
+        if line.strip().startswith("ANDY_LANGUAGE="):
+            new_lines.append(f"ANDY_LANGUAGE={canonical}")
+            replaced = True
+        else:
+            new_lines.append(line)
+    if not replaced:
+        if new_lines and new_lines[-1].strip():
+            new_lines.append("")
+        new_lines.append(f"ANDY_LANGUAGE={canonical}")
+
+    target.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    os.environ["ANDY_LANGUAGE"] = canonical
+    return canonical, target
+
+
+def _resolve_active_lang(explicit: str | None = None) -> str:
+    if explicit is not None and explicit.strip():
+        return normalize_language_preference(explicit) or DEFAULT_LANGUAGE
+    return normalize_language_preference(os.environ.get("ANDY_LANGUAGE")) or DEFAULT_LANGUAGE
+
+
 def _default_persona_path() -> Path:
     return _repo_dir() / "configs" / "openjarvis" / "prompts" / "personas" / "andy-id.md"
 
 
 def _build_system_prompt(
-    preferred_lang: str = "auto",
+    preferred_lang: str = DEFAULT_LANGUAGE,
     *,
     query: str = "",
     memory_store: AndyMemoryStore | None = None,
@@ -190,9 +255,10 @@ def _handle_chat_slash_command(
     mode: str,
     model_override: Optional[str],
     router: HybridRouter,
-    lang: str = "auto",
+    lang: str = DEFAULT_LANGUAGE,
     speak_enabled: bool = False,
     memory_store: AndyMemoryStore | None = None,
+    env_file: Path | None = None,
 ) -> tuple[bool, str, Optional[str], str, bool, Optional[str]]:
     """Handle ``/mode``, ``/model``, ``/lang``, and ``/speak`` chat slash commands.
 
@@ -255,25 +321,60 @@ def _handle_chat_slash_command(
     if user_input == "/lang" or user_input.startswith("/lang "):
         parts = user_input.split(None, 1)
         if len(parts) < 2 or not parts[1].strip():
+            saved = get_default_language(env_file)
             return (
                 True,
                 mode,
                 model_override,
                 lang,
                 speak_enabled,
-                f"Bahasa aktif: '{lang}'. Pilihan: /lang auto | id | en | ja | jv",
+                f"Bahasa sesi ini: '{lang}' — {language_label(lang)}.\n"
+                f"Default tersimpan: '{saved}' — {language_label(saved)}.\n"
+                "Pilihan sesi: /lang id | auto (multi) | en | ja | jv\n"
+                "Simpan default permanen: /lang default <id|auto|en|ja|jv>",
             )
-        new_lang = parts[1].strip().lower()
-        if new_lang in ("auto", *SUPPORTED_LANGUAGES):
+        arg_tokens = parts[1].strip().split()
+        if len(arg_tokens) >= 2 and arg_tokens[0].lower() in ("default", "save", "simpan"):
+            target_raw = arg_tokens[1]
+            canonical = normalize_language_preference(target_raw)
+            if canonical is None:
+                return (
+                    True,
+                    mode,
+                    model_override,
+                    lang,
+                    speak_enabled,
+                    "Bahasa valid: id, auto (multi), en, ja, jv.",
+                )
+            saved_lang, saved_path = save_default_language(canonical, env_file=env_file)
+            return (
+                True,
+                mode,
+                model_override,
+                saved_lang,
+                speak_enabled,
+                f"Bahasa default permanen diubah ke '{saved_lang}' — {language_label(saved_lang)} ({saved_path.name}). "
+                "Sesi aktif juga langsung mengikuti.",
+            )
+        new_lang = normalize_language_preference(arg_tokens[0])
+        if new_lang is not None:
             return (
                 True,
                 mode,
                 model_override,
                 new_lang,
                 speak_enabled,
-                f"Bahasa ANDY diubah ke '{new_lang}'.",
+                f"Bahasa sesi ini diubah ke '{new_lang}' — {language_label(new_lang)}. "
+                f"(Gunakan '/lang default {new_lang}' untuk menyimpan permanen.)",
             )
-        return (True, mode, model_override, lang, speak_enabled, "Bahasa valid: auto, id, en, ja, jv.")
+        return (
+            True,
+            mode,
+            model_override,
+            lang,
+            speak_enabled,
+            "Bahasa valid: id, auto (multi), en, ja, jv.",
+        )
 
     if user_input == "/speak" or user_input.startswith("/speak "):
         parts = user_input.split(None, 1)
@@ -386,7 +487,7 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     classai_model = os.environ.get("CLASSAI_MODEL", "claude-sonnet-5.5")
     classai_key_set = bool(os.environ.get("CLASSAI_API_KEY", "").strip())
     routing_mode = os.environ.get("ANDY_ROUTING_MODE", "auto")
-    active_lang = os.environ.get("ANDY_LANGUAGE", "auto")
+    active_lang = _resolve_active_lang()
     stt_model = os.environ.get("ANDY_STT_MODEL", "small")
     tts = TrilingualTTS()
     deps = voice_dependency_status()
@@ -396,7 +497,7 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print("ANDY (Assistant Neural Digital Yourself) — Status")
     print("=" * 56)
     print(f"Mode routing : {routing_mode}")
-    print(f"Bahasa       : {active_lang} (supported: id, en, ja, jv)")
+    print(f"Bahasa       : {active_lang} — {language_label(active_lang)} (pilihan: id, en, ja, jv, auto/multi)")
     print(f"Persona      : {persona} ({'OK' if persona.is_file() else 'MISSING'})")
     if models is None:
         print(f"Ollama lokal : OFFLINE ({ollama_host})")
@@ -449,10 +550,88 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_lang(args: argparse.Namespace) -> int:
+    action = (args.action or "").strip().lower()
+    value = (args.value or "").strip()
+
+    def _print_menu(current: str) -> None:
+        print("ANDY — Pengaturan Bahasa Default")
+        print("=" * 48)
+        print(f"Default aktif: {current} — {language_label(current)}")
+        print("Pilihan:")
+        for idx, code in enumerate(LANGUAGE_CHOICES, start=1):
+            marker = " *" if code == current else ""
+            print(f"  {idx}. {code:4s} — {language_label(code)}{marker}")
+        print("\nContoh cepat:")
+        print("  ./scripts/stive_hybrid.sh lang id      # Kunci ke Bahasa Indonesia (default)")
+        print("  ./scripts/stive_hybrid.sh lang multi   # Mode multi-bahasa (auto-deteksi)")
+        print("  ./scripts/stive_hybrid.sh lang en      # Kunci ke English")
+        print("  ./scripts/stive_hybrid.sh lang ja      # Kunci ke 日本語")
+        print("  ./scripts/stive_hybrid.sh lang jv      # Kunci ke Basa Jawa")
+
+    if action == "show":
+        _print_menu(get_default_language())
+        return 0
+
+    if action == "set":
+        if not value:
+            print("Error: sebutkan bahasa, contoh: lang set id | auto | en | ja | jv", file=sys.stderr)
+            return 1
+        try:
+            saved, path = save_default_language(value)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(f"✅ Bahasa default disimpan: {saved} — {language_label(saved)} ({path})")
+        print("   Sesi ask / chat / voice berikutnya otomatis memakai pengaturan ini.")
+        return 0
+
+    if action:
+        try:
+            saved, path = save_default_language(action)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(f"✅ Bahasa default disimpan: {saved} — {language_label(saved)} ({path})")
+        print("   Sesi ask / chat / voice berikutnya otomatis memakai pengaturan ini.")
+        return 0
+
+    current = get_default_language()
+    _print_menu(current)
+    if not sys.stdin.isatty():
+        return 0
+
+    try:
+        choice = input("\nPilih [1-5] atau ketik kode bahasa (Enter untuk batal): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\nDibatalkan.")
+        return 0
+    if not choice:
+        print("Tidak ada perubahan.")
+        return 0
+    if choice.isdigit():
+        idx = int(choice)
+        if 1 <= idx <= len(LANGUAGE_CHOICES):
+            selected = LANGUAGE_CHOICES[idx - 1]
+        else:
+            print(f"Error: pilihan angka harus 1-{len(LANGUAGE_CHOICES)}.", file=sys.stderr)
+            return 1
+    else:
+        selected = choice
+    try:
+        saved, path = save_default_language(selected)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(f"✅ Bahasa default disimpan: {saved} — {language_label(saved)} ({path})")
+    return 0
+
+
 def _cmd_route(args: argparse.Namespace) -> int:
     query = " ".join(args.prompt).strip()
     router = _make_router(enable_deterministic=not args.no_deterministic)
-    lang = detect_language(query, preferred=args.lang or os.environ.get("ANDY_LANGUAGE", "auto"))
+    lang_pref = _resolve_active_lang(args.lang)
+    lang = detect_language(query, preferred=lang_pref)
     decision = router.decide(
         query,
         engine_override=args.engine,
@@ -572,7 +751,7 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         return 1
     router = _make_router(enable_deterministic=not args.no_deterministic)
     tts = TrilingualTTS(backend=args.tts_backend)
-    lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
+    lang_pref = _resolve_active_lang(args.lang)
     return _process_single_turn(
         query,
         router=router,
@@ -594,7 +773,7 @@ def _cmd_speak(args: argparse.Namespace) -> int:
         print("Error: teks kosong.", file=sys.stderr)
         return 1
     tts = TrilingualTTS(backend=args.tts_backend, classai_model=args.tts_model)
-    lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
+    lang_pref = _resolve_active_lang(args.lang)
     if args.out:
         out_path = Path(args.out)
         t0 = time.perf_counter()
@@ -780,7 +959,7 @@ def _cmd_transcribe(args: argparse.Namespace) -> int:
         print(f"Error: file audio tidak ditemukan: {audio_path}", file=sys.stderr)
         return 1
     stt = TrilingualSTT()
-    lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
+    lang_pref = _resolve_active_lang(args.lang)
     result = stt.transcribe_file(audio_path, language=lang_pref)
     print(f"[STT · {result.language} · p={result.probability:.2f}] {result.text}")
     return 0
@@ -875,7 +1054,7 @@ def _cmd_face(args: argparse.Namespace) -> int:
             print(f"Error verifikasi wajah: {exc}", file=sys.stderr)
             return 1
         if res.matched and res.name:
-            lang_pref = args.lang or os.environ.get("ANDY_LANGUAGE", "auto")
+            lang_pref = _resolve_active_lang(args.lang)
             greeting = (
                 f"Welcome back, Boss {res.name}. All systems are ready."
                 if lang_pref == "en"
@@ -903,7 +1082,7 @@ def _cmd_chat(args: argparse.Namespace) -> int:
     tts = TrilingualTTS(backend=args.tts_backend)
     mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
     model_override: Optional[str] = args.model
-    lang_pref = (args.lang or os.environ.get("ANDY_LANGUAGE", "auto")).lower()
+    lang_pref = _resolve_active_lang(args.lang)
     speak_enabled = bool(args.speak)
     if getattr(args, "face_auth", False):
         if not _verify_face_gate(speak_enabled=speak_enabled, tts=tts, lang_pref=lang_pref):
@@ -912,10 +1091,10 @@ def _cmd_chat(args: argparse.Namespace) -> int:
 
     print("ANDY siap membantu, Bos. Ketik '/exit' keluar, '/status', 'bantuan',")
     print("  '/mode auto|ollama|classai', '/model <nama-model>' ('/model reset'),")
-    print("  '/lang auto|id|en|ja|jv', '/speak on|off', '/tts auto|edge|classai|piper',")
+    print("  '/lang id|auto|en|ja|jv', '/lang default <bahasa>', '/speak on|off', '/tts auto|edge|classai|piper',")
     print("  '/remember <fakta>', '/memory [kata]', '/forget <id>', '/profile [Field: Nilai]'.")
     print(
-        f"Mode aktif: {mode} | bahasa: {lang_pref} | suara: {'ON' if speak_enabled else 'OFF'} | "
+        f"Mode aktif: {mode} | bahasa: {lang_pref} ({language_label(lang_pref)}) | suara: {'ON' if speak_enabled else 'OFF'} | "
         f"lokal: {router.local_model} | cloud: {router.cloud_model}"
     )
     print("-" * 60)
@@ -983,17 +1162,17 @@ def _cmd_voice(args: argparse.Namespace) -> int:
     stt = TrilingualSTT()
     mode = (args.engine or os.environ.get("ANDY_ROUTING_MODE", "auto")).lower()
     model_override: Optional[str] = args.model
-    lang_pref = (args.lang or os.environ.get("ANDY_LANGUAGE", "auto")).lower()
+    lang_pref = _resolve_active_lang(args.lang)
     if getattr(args, "face_auth", False):
         if not _verify_face_gate(speak_enabled=True, tts=tts, lang_pref=lang_pref):
             return 1
     history: List[Message] = [Message(role=Role.SYSTEM, content=_build_system_prompt(lang_pref))]
 
-    print("ANDY Voice Mode (ID · EN · JA) — Push-to-Talk")
+    print("ANDY Voice Mode (ID · EN · JA · JV) — Push-to-Talk")
     print("=" * 56)
     print("Tekan [Enter] untuk mulai bicara (berhenti otomatis saat hening),")
-    print("atau ketik teks / slash command ('/lang auto|id|en|ja', '/mode ...', '/exit').")
-    print(f"STT: faster-whisper/{stt.model_size} | bahasa: {lang_pref} | mode: {mode}")
+    print("atau ketik teks / slash command ('/lang id|auto|en|ja|jv', '/lang default <bahasa>', '/mode ...', '/exit').")
+    print(f"STT: faster-whisper/{stt.model_size} | bahasa: {lang_pref} ({language_label(lang_pref)}) | mode: {mode}")
     print("-" * 56)
     print(f"⏳ Menyiapkan model STT faster-whisper/{stt.model_size} (unduh hanya pertama kali)...")
     try:
@@ -1034,6 +1213,8 @@ def _cmd_voice(args: argparse.Namespace) -> int:
                 speak_enabled=True,
             )
             if handled:
+                tts.backend = os.environ.get("ANDY_TTS_BACKEND", tts.backend)
+                tts.classai_model = os.environ.get("CLASSAI_TTS_MODEL", tts.classai_model)
                 if reply:
                     print(f"ANDY > {reply}")
                 continue
@@ -1102,10 +1283,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_status = sub.add_parser("status", help="Tampilkan status Ollama, ClassAI, Voice, dan persona ANDY")
     p_status.set_defaults(func=_cmd_status)
 
+    p_lang = sub.add_parser("lang", help="Lihat atau ubah bahasa default permanen (id/auto/en/ja/jv)")
+    p_lang.add_argument("action", nargs="?", default=None, help="show | set | id | auto | multi | en | ja | jv")
+    p_lang.add_argument("value", nargs="?", default=None, help="Bahasa target jika action='set'")
+    p_lang.set_defaults(func=_cmd_lang)
+
     def _add_common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--engine", default=None, help="auto | ollama | classai")
         p.add_argument("--model", default=None, help="Override nama model LLM")
-        p.add_argument("--lang", default=None, help="auto | id | en | ja | jv")
+        p.add_argument("--lang", default=None, help="id (default) | auto/multi | en | ja | jv")
         p.add_argument("--tts-backend", default=None, help="auto | edge | classai | piper | say")
         p.add_argument("--tts-model", default=None, help="Model TTS ClassAI (misal: elevenlabs-v4-turbo)")
         p.add_argument("--tts-voice", default=None, help="Voice ID TTS override")
@@ -1134,7 +1320,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_voice.set_defaults(func=_cmd_voice)
 
     p_speak = sub.add_parser("speak", help="Tes TTS langsung (ID/EN/JA/JV)")
-    p_speak.add_argument("--lang", default=None, help="auto | id | en | ja | jv")
+    p_speak.add_argument("--lang", default=None, help="id (default) | auto/multi | en | ja | jv")
     p_speak.add_argument("--tts-backend", default=None, help="auto | edge | classai | piper | say")
     p_speak.add_argument("--tts-model", default=None, help="Model TTS ClassAI")
     p_speak.add_argument("--tts-voice", default=None, help="Voice ID override")
@@ -1171,14 +1357,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_face.add_argument("--samples", type=int, default=5, help="Jumlah sampel kamera saat enroll")
     p_face.add_argument("--image", default=None, help="Gunakan file gambar alih-alih kamera")
     p_face.add_argument("--speak", action="store_true", help="Bacakan sapaan ANDY saat verifikasi berhasil")
-    p_face.add_argument("--lang", default=None, help="auto | id | en | ja | jv")
+    p_face.add_argument("--lang", default=None, help="id (default) | auto/multi | en | ja | jv")
     p_face.add_argument("--tts-backend", default=None, help="auto | edge | classai | piper | say")
     p_face.add_argument("--tts-model", default=None, help="Model TTS ClassAI")
     p_face.add_argument("--tts-voice", default=None, help="Voice ID TTS override")
     p_face.set_defaults(func=_cmd_face)
 
     p_tr = sub.add_parser("transcribe", help="Transkripsi file audio dengan faster-whisper")
-    p_tr.add_argument("--lang", default=None, help="auto | id | en | ja")
+    p_tr.add_argument("--lang", default=None, help="id (default) | auto/multi | en | ja | jv")
     p_tr.add_argument("audio_file", help="Path ke file audio (.wav/.mp3/.m4a)")
     p_tr.set_defaults(func=_cmd_transcribe)
 

@@ -14,8 +14,8 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 - **Tier 1 — LLM Lokal (Ollama `qwen2.5:3b`):** percakapan ringan, privasi penuh, tanpa biaya API.
 - **Tier 2 — LLM Cloud (ClassAI Router `https://router.classai.id/v1`):** tugas berat/reasoning lewat endpoint OpenAI-compatible dengan parameter `CLASSAI_API_KEY` dan `CLASSAI_MODEL` (default: `claude-sonnet-5.5`).
 
-### 2. Suara Pria 4 Bahasa (`id`, `en`, `ja`, `jv` / Basa Jawa)
-- **STT lokal (offline):** `faster-whisper/small` (`int8`, ~1.5–2.1 dtk warm).
+### 2. Suara Pria 4 Bahasa (`id` default, `en`, `ja`, `jv` / Basa Jawa)
+- **Default terkunci ke Bahasa Indonesia (`id`)** agar STT `faster-whisper/small` (`int8`, ~1.5–2.1 dtk warm) tidak salah menangkap frasa pendek sebagai bahasa lain. Bisa diganti kapan saja ke bahasa lain atau mode **multi-bahasa (`auto`/`multi`)** lewat `./scripts/stive_hybrid.sh lang` atau `/lang default <bahasa>`.
 - **Opsi 1 TTS Gratis (`edge-tts`):** suara pria `id-ID-ArdiNeural` (ID), `en-GB-RyanNeural` (EN), `ja-JP-KeitaNeural` (JA), `jv-ID-DimasNeural` (Jawa).
 - **Opsi 2 TTS (`classai`):** via `POST /v1/audio/speech` — mendukung `elevenlabs-v4-turbo` (termasuk **Basa Jawa**) dan `openai-tts-mini` (`onyx`, hemat kredit). Cek katalog suara gratis lewat `./scripts/stive_hybrid.sh voices`.
 - **Male-Only Voice Lock & Telemetry:** memblokir fallback suara perempuan (macOS `Damayanti`/`Kyoko` dan Piper ID perempuan) serta menampilkan waktu `loading TTS`, `ketik→speak`, dan durasi audio.
@@ -77,6 +77,11 @@ ollama pull qwen2.5:3b
 # Cek status sistem, model, TTS, dan estimasi latency
 ./scripts/stive_hybrid.sh status
 
+# Lihat atau ubah bahasa default permanen (default: id; pilihan: id | multi/auto | en | ja | jv)
+./scripts/stive_hybrid.sh lang
+./scripts/stive_hybrid.sh lang multi
+./scripts/stive_hybrid.sh lang id
+
 # Tanya sekali / chat interaktif (dengan atau tanpa suara & verifikasi wajah)
 ./scripts/stive_hybrid.sh ask "buka apple music"
 ./scripts/stive_hybrid.sh ask --speak "kalo di sydney jam berapa ya"
@@ -103,7 +108,7 @@ ollama pull qwen2.5:3b
 ./scripts/stive_hybrid.sh face verify --speak
 ```
 
-> **Catatan singkat:** Di dalam `chat`/`voice`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang auto|id|en|ja|jv`, `/speak on|off`, `/tts auto|edge|classai|piper`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/exit`.
+> **Catatan singkat:** Di dalam `chat`/`voice`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang id|auto|en|ja|jv`, `/lang default <bahasa>`, `/speak on|off`, `/tts auto|edge|classai|piper`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/exit`.
 
 ---
 
