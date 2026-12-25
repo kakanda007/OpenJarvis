@@ -483,7 +483,11 @@ def send_telegram_push(
         for chunk in chunks:
             resp = http_client.post(
                 url,
-                json={"chat_id": target_chat, "text": chunk},
+                json={
+                    "chat_id": target_chat,
+                    "text": chunk,
+                    "link_preview_options": {"is_disabled": True},
+                },
             )
             if resp.status_code >= 400:
                 return False, f"Telegram HTTP {resp.status_code}: {resp.text[:200]}"

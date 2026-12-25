@@ -449,15 +449,18 @@ class AndyTelegramBridge:
                 "   Semua perintah selain /myid akan ditolak sampai Anda mengisi User ID Anda di .env.local."
             )
 
-        from telegram import Update
+        from telegram import LinkPreviewOptions, Update
         from telegram.constants import ChatAction
+        from telegram.error import NetworkError, TimedOut
         from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
+
+        no_preview = LinkPreviewOptions(is_disabled=True)
 
         async def _send_chunks(update: Update, text: str) -> None:
             if not update.message:
                 return
             for part in split_telegram_message(text):
-                await update.message.reply_text(part)
+                await update.message.reply_text(part, link_preview_options=no_preview)
 
         async def _handle_myid(update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
             uid = update.effective_user.id if update.effective_user else None
@@ -548,7 +551,16 @@ class AndyTelegramBridge:
             await update.message.reply_text(f"🎙️ \"{transcript}\"")
             await _handle_authorized_text(update, context, transcript, from_voice=True)
 
+        async def _on_error(_update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+            err = context.error
+            if isinstance(err, (NetworkError, TimedOut)):
+                detail = str(err).strip() or type(err).__name__
+                print(f"[Telegram reconnect: {detail}]", file=sys.stderr)
+                return
+            print(f"[Telegram error: {err}]", file=sys.stderr)
+
         app = ApplicationBuilder().token(token).build()
+        app.add_error_handler(_on_error)
         app.add_handler(CommandHandler("myid", _handle_myid))
         for cmd_name in (
             "start", "help", "status", "briefing", "search", "mode", "model",
