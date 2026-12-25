@@ -397,6 +397,7 @@
             <button id="avatarBtn" class="hud-btn" type="button" title="Ganti model avatar 3D (.glb)">Ganti Avatar</button>
             <input id="avatarFile" type="file" accept=".glb" style="display:none;" />
             <button id="resetCamBtn" class="hud-btn" type="button">Reset Kamera</button>
+            <button id="shutdownBtn" class="hud-btn stop-btn" type="button" title="Matikan server UI lokal ANDY">Matikan UI</button>
           </div>
         </div>
       </div>
@@ -473,8 +474,10 @@
     const chatForm = document.getElementById('chatForm');
     const chatInput = document.getElementById('chatInput');
     const sendBtn = document.getElementById('sendBtn');
+    const stageWrap = document.querySelector('.stage-wrap');
     const micBtn = document.getElementById('micBtn');
     const stopBtn = document.getElementById('stopBtn');
+    const shutdownBtn = document.getElementById('shutdownBtn');
     const muteBtn = document.getElementById('muteBtn');
     const avatarBtn = document.getElementById('avatarBtn');
     const avatarFile = document.getElementById('avatarFile');
@@ -511,6 +514,27 @@
     let synthFallbackPlaying = false;
     let activeFetchCtrl = null;
     let cancelMicFlag = false;
+    let speechSeq = 0;
+    let ignoreWsStateUntilNextTurn = false;
+    let toastTimer = null;
+    let avatarLoadSeq = 0;
+    let suppressWsAvatarUntil = 0;
+    let smoothMorphWeights = null;
+
+    function showHudToast(msg, ms = 1800) {
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      subtitleBox.textContent = msg;
+      subtitleBox.classList.add('visible');
+      toastTimer = setTimeout(() => {
+        if (appState !== 'speaking') {
+          subtitleBox.classList.remove('visible');
+        }
+        toastTimer = null;
+      }, ms);
+    }
 
     // Web Audio API analyser for real-time waveform & envelope
     let audioCtx = null;
@@ -755,6 +779,8 @@
       try {
         const THREE = await import('three');
         const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+        const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js');
+        const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js');
         const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
         threeRef = THREE;
 
@@ -822,6 +848,14 @@
         resize();
 
         gltfLoaderRef = new GLTFLoader();
+        try {
+          const draco = new DRACOLoader();
+          draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/');
+          gltfLoaderRef.setDRACOLoader(draco);
+        } catch (_) {}
+        try {
+          gltfLoaderRef.setMeshoptDecoder(MeshoptDecoder);
+        } catch (_) {}
         loadText.textContent = 'Memuat model 3D andy.glb…';
         await loadAvatarModel('/avatar/model.glb');
 
@@ -829,6 +863,7 @@
 
         // Animate at 60fps
         const smooth = {};
+        smoothMorphWeights = smooth;
         ALL_VISEMES.forEach((v) => { smooth[v] = 0; });
         smooth.jawOpen = 0;
         smooth.mouthSmileLeft = 0;
@@ -934,7 +969,8 @@
     }
 
     // Play audio + sync visemes
-    async function playSpeechResponse(data) {
+    async function playSpeechResponse(data, mySeq) {
+      if (mySeq !== undefined && mySeq !== speechSeq) return;
       activeReplyText = data.reply || '';
       activeVisemes = Array.isArray(data.visemes) ? data.visemes : [];
       activeWordTimings = Array.isArray(data.word_timings) ? data.word_timings : [];
@@ -958,6 +994,7 @@
         if (audioCtx && audioCtx.state === 'suspended') {
           await audioCtx.resume();
         }
+        if (mySeq !== undefined && mySeq !== speechSeq) return;
         audioEl.src = data.audio_url;
         setState('speaking');
         updateSubtitle('');
@@ -977,21 +1014,33 @@
       }, 1500);
     });
 
+    function disposeObject(root) {
+      if (!root) return;
+      root.traverse((obj) => {
+        if (obj.isMesh) {
+          if (obj.geometry) obj.geometry.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => m && m.dispose && m.dispose());
+        }
+      });
+    }
+
     async function loadAvatarModel(url) {
-      if (!gltfLoaderRef || !sceneRef || !threeRef || !cameraRef || !controlsRef) return;
+      if (!gltfLoaderRef || !sceneRef || !threeRef || !cameraRef || !controlsRef) {
+        throw new Error('Renderer 3D belum siap.');
+      }
+      const myLoad = ++avatarLoadSeq;
       loadBanner.classList.remove('hidden');
       loadText.textContent = 'Memuat model 3D…';
       try {
         const gltf = await gltfLoaderRef.loadAsync(url);
+        if (myLoad !== avatarLoadSeq) {
+          disposeObject(gltf.scene);
+          return false;
+        }
         if (currentAvatarRoot) {
           sceneRef.remove(currentAvatarRoot);
-          currentAvatarRoot.traverse((obj) => {
-            if (obj.isMesh) {
-              if (obj.geometry) obj.geometry.dispose();
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              mats.forEach((m) => m && m.dispose && m.dispose());
-            }
-          });
+          disposeObject(currentAvatarRoot);
         }
         morphMeshes.length = 0;
         headBone = null;
@@ -1043,12 +1092,23 @@
         cameraRef.position.copy(defaultCamPos);
         controlsRef.target.copy(defaultTarget);
         controlsRef.update();
+        return true;
       } finally {
-        loadBanner.classList.add('hidden');
+        if (myLoad === avatarLoadSeq) {
+          loadBanner.classList.add('hidden');
+        }
       }
     }
 
     function stopAll() {
+      const wasBusy =
+        appState !== 'standby' ||
+        isRecording ||
+        Boolean(activeFetchCtrl) ||
+        !audioEl.paused ||
+        synthFallbackPlaying;
+      speechSeq++;
+      ignoreWsStateUntilNextTurn = true;
       if (isRecording && mediaRecorder) {
         cancelMicFlag = true;
         try { mediaRecorder.stop(); } catch (_) {}
@@ -1071,10 +1131,15 @@
       activeReplyText = '';
       synthFallbackPlaying = false;
       activeViseme = 'sil';
+      if (smoothMorphWeights) {
+        ALL_VISEMES.forEach((v) => { smoothMorphWeights[v] = 0; setMorphTarget(v, 0); });
+        smoothMorphWeights.jawOpen = 0;
+        setMorphTarget('jawOpen', 0);
+      }
       visemeReadout.textContent = 'viseme: sil';
-      subtitleBox.classList.remove('visible');
       sendBtn.disabled = false;
       setState('standby');
+      showHudToast(wasBusy ? '⏹ Dihentikan, Ka.' : 'Sudah standby, Ka.', 1800);
     }
 
     async function sendChat(text) {
@@ -1083,6 +1148,8 @@
       if (activeFetchCtrl) {
         try { activeFetchCtrl.abort(); } catch (_) {}
       }
+      ignoreWsStateUntilNextTurn = false;
+      const mySeq = ++speechSeq;
       appendMessage('user', clean);
       sendBtn.disabled = true;
       setState('thinking');
@@ -1096,6 +1163,7 @@
           signal: ctrl.signal,
         });
         const data = await resp.json();
+        if (mySeq !== speechSeq) return;
         if (!resp.ok || data.error) {
           appendMessage('andy', `Maaf Ka, terjadi kendala: ${data.error || resp.statusText}`);
           setState('standby');
@@ -1107,10 +1175,9 @@
         }
         if (data.tts_warning) metaParts.push(`TTS warn: ${data.tts_warning}`);
         appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || []);
-        await playSpeechResponse(data);
+        await playSpeechResponse(data, mySeq);
       } catch (err) {
         if (err && err.name === 'AbortError') {
-          appendMessage('andy', 'Dihentikan, Ka.');
           setState('standby');
         } else {
           appendMessage('andy', `Gagal menghubungi server lokal: ${err}`);
@@ -1162,6 +1229,8 @@
             return;
           }
           setState('thinking');
+          ignoreWsStateUntilNextTurn = false;
+          const mySeq = ++speechSeq;
           const fd = new FormData();
           fd.append('audio', blob, 'voice.webm');
           fd.append('speak', muted ? 'false' : 'true');
@@ -1170,6 +1239,7 @@
           try {
             const resp = await fetch('/api/voice', { method: 'POST', body: fd, signal: ctrl.signal });
             const data = await resp.json();
+            if (mySeq !== speechSeq) return;
             if (!resp.ok || data.error) {
               appendMessage('andy', `Gagal transkripsi: ${data.error || resp.statusText}`);
               setState('standby');
@@ -1183,19 +1253,21 @@
             const metaParts = [data.badge];
             if (data.tts_backend && data.tts_backend !== 'none') metaParts.push(data.tts_backend);
             appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || []);
-            await playSpeechResponse(data);
+            await playSpeechResponse(data, mySeq);
           } catch (err) {
             if (err && err.name === 'AbortError') {
-              appendMessage('andy', 'Dihentikan, Ka.');
+              setState('standby');
             } else {
               appendMessage('andy', `Gagal kirim suara: ${err}`);
+              setState('standby');
             }
-            setState('standby');
           } finally {
             if (activeFetchCtrl === ctrl) activeFetchCtrl = null;
           }
         };
         mediaRecorder.start();
+        ignoreWsStateUntilNextTurn = false;
+        speechSeq++;
         isRecording = true;
         micBtn.classList.add('recording');
         micBtn.textContent = '⏹️';
@@ -1238,22 +1310,13 @@
       chatInput.value = '';
       sendChat(val);
     });
-    micBtn.addEventListener('click', toggleMic);
-    stopBtn.addEventListener('click', stopAll);
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && (appState !== 'standby' || isRecording || activeFetchCtrl)) {
-        stopAll();
-      }
-    });
-    avatarBtn.addEventListener('click', () => avatarFile.click());
-    avatarFile.addEventListener('change', async () => {
-      const file = avatarFile.files && avatarFile.files[0];
-      avatarFile.value = '';
+    async function uploadAvatarFile(file) {
       if (!file) return;
       if (!file.name.toLowerCase().endsWith('.glb')) {
         appendMessage('andy', 'File harus berformat .glb (ARKit + Oculus visemes).');
         return;
       }
+      suppressWsAvatarUntil = Date.now() + 5000;
       const fd = new FormData();
       fd.append('avatar', file, file.name);
       try {
@@ -1267,13 +1330,57 @@
           return;
         }
         applyStatus(data);
-        await loadAvatarModel('/avatar/model.glb?v=' + Date.now());
-        appendMessage('andy', `Avatar 3D diperbarui: ${file.name} (${data.avatar_size_mb} MB).`);
+        const loaded = await loadAvatarModel('/avatar/model.glb?v=' + Date.now());
+        if (loaded) {
+          appendMessage('andy', `Avatar 3D diperbarui: ${file.name} (${data.avatar_size_mb} MB).`);
+          showHudToast(`Avatar diganti: ${file.name}`, 2200);
+        }
       } catch (err) {
         loadBanner.classList.add('hidden');
-        appendMessage('andy', `Gagal mengunggah avatar: ${err}`);
+        appendMessage('andy', `Gagal memuat avatar baru (${file.name}): ${err.message || err}`);
+      }
+    }
+
+    micBtn.addEventListener('click', toggleMic);
+    stopBtn.addEventListener('click', stopAll);
+    shutdownBtn.addEventListener('click', async () => {
+      stopAll();
+      try {
+        await fetch('/api/shutdown', { method: 'POST' });
+      } catch (_) {}
+      statusPill.textContent = 'OFFLINE';
+      statusPill.style.color = '#fca5a5';
+      statusPill.style.borderColor = '#ef4444';
+      loadBanner.classList.remove('hidden');
+      loadText.textContent = 'Server UI ANDY dimatikan. Anda bisa menutup tab ini, Ka.';
+      appendMessage('andy', 'Server UI ANDY dimatikan, Ka. Jalankan ./scripts/stive_hybrid.sh ui untuk menyalakan lagi.');
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        stopAll();
       }
     });
+    avatarBtn.addEventListener('click', () => avatarFile.click());
+    avatarFile.addEventListener('change', async () => {
+      const file = avatarFile.files && avatarFile.files[0];
+      avatarFile.value = '';
+      await uploadAvatarFile(file);
+    });
+    if (stageWrap) {
+      stageWrap.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        stageWrap.style.outline = '2px dashed #38bdf8';
+      });
+      stageWrap.addEventListener('dragleave', () => {
+        stageWrap.style.outline = '';
+      });
+      stageWrap.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        stageWrap.style.outline = '';
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) await uploadAvatarFile(file);
+      });
+    }
     muteBtn.addEventListener('click', () => {
       muted = !muted;
       muteBtn.textContent = muted ? 'Suara: OFF' : 'Suara: ON';
@@ -1310,12 +1417,20 @@
         ws.onmessage = (ev) => {
           try {
             const msg = JSON.parse(ev.data);
-            if (msg.type === 'state' && msg.state && !isRecording) {
+            if (msg.type === 'state' && msg.state && !isRecording && !ignoreWsStateUntilNextTurn) {
               setState(msg.state);
             } else if (msg.type === 'status') {
               applyStatus(msg);
             } else if (msg.type === 'avatar_updated') {
-              loadAvatarModel('/avatar/model.glb?v=' + Date.now()).catch(() => {});
+              if (Date.now() > suppressWsAvatarUntil) {
+                loadAvatarModel('/avatar/model.glb?v=' + Date.now()).catch((err) => {
+                  appendMessage('andy', `Gagal memuat ulang avatar: ${err.message || err}`);
+                });
+              }
+            } else if (msg.type === 'shutdown') {
+              statusPill.textContent = 'OFFLINE';
+              loadBanner.classList.remove('hidden');
+              loadText.textContent = 'Server UI ANDY dimatikan.';
             }
           } catch (_) {}
         };

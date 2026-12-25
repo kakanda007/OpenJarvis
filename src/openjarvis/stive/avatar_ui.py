@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import signal
 import tempfile
 import time
 import uuid
@@ -237,6 +238,7 @@ class AndyAvatarServer:
         tts_synth_fn: Optional[Callable[..., tuple[str, str, str, list[dict[str, Any]]]]] = None,
         stt_fn: Optional[Callable[[Path, str], tuple[str, str]]] = None,
         ollama_health_fn: Optional[Callable[[], bool]] = None,
+        shutdown_cb: Optional[Callable[[], None]] = None,
         mode: str | None = None,
         lang: str | None = None,
         tts_backend: str | None = None,
@@ -255,6 +257,7 @@ class AndyAvatarServer:
         self._tts_synth_fn = tts_synth_fn
         self._stt_fn = stt_fn
         self._ollama_health_fn = ollama_health_fn
+        self._shutdown_cb = shutdown_cb
 
         raw_mode = (mode or os.environ.get("ANDY_ROUTING_MODE") or "auto").strip().lower()
         self.mode = raw_mode if raw_mode in ("auto", "ollama", "classai") else "auto"
@@ -667,6 +670,19 @@ class AndyAvatarServer:
             self._ws_clients.discard(ws)
         return ws
 
+    async def _handle_shutdown(self, _request: web.Request) -> web.Response:
+        await self._broadcast({"type": "shutdown"})
+        loop = asyncio.get_running_loop()
+
+        def _stop_now() -> None:
+            if self._shutdown_cb is not None:
+                self._shutdown_cb()
+            else:
+                os.kill(os.getpid(), signal.SIGINT)
+
+        loop.call_later(0.25, _stop_now)
+        return web.json_response({"ok": True, "message": "Server UI ANDY dimatikan."})
+
     def build_app(self) -> web.Application:
         app = web.Application(client_max_size=80 * 1024 * 1024)
         app.router.add_get("/", self._handle_index)
@@ -676,6 +692,7 @@ class AndyAvatarServer:
         app.router.add_post("/api/settings", self._handle_settings)
         app.router.add_post("/api/chat", self._handle_chat)
         app.router.add_post("/api/voice", self._handle_voice)
+        app.router.add_post("/api/shutdown", self._handle_shutdown)
         app.router.add_get("/api/audio/{audio_id}", self._handle_audio)
         app.router.add_get("/ws", self._handle_ws)
         return app

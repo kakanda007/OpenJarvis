@@ -65,6 +65,7 @@ def test_avatar_server_routes_and_audio_cache(tmp_path: Path):
             html = await r_idx.text()
             assert "ANDY" in html and "GLTFLoader" in html
             assert 'id="stopBtn"' in html and "/api/avatar/upload" in html
+            assert 'id="shutdownBtn"' in html and "DRACOLoader" in html and "MeshoptDecoder" in html
 
             r_glb = await client.get("/avatar/model.glb")
             assert r_glb.status == 200
@@ -158,5 +159,38 @@ def test_avatar_upload_validates_and_replaces_glb(tmp_path: Path):
             r_get = await client.get("/avatar/model.glb")
             assert r_get.status == 200
             assert await r_get.read() == good_bytes
+
+    asyncio.run(_run())
+
+
+def test_avatar_server_shutdown_endpoint(tmp_path: Path):
+    called = {"count": 0}
+
+    def _on_stop():
+        called["count"] += 1
+
+    router = HybridRouter(
+        local_model="qwen2.5:3b",
+        cloud_model="claude-sonnet-5.5",
+        routing_mode="auto",
+        ollama_health_fn=lambda: False,
+        classai_health_fn=lambda: False,
+    )
+    server = AndyAvatarServer(
+        avatar_path=tmp_path / "missing.glb",
+        router=router,
+        memory_store=AndyMemoryStore(base_dir=tmp_path),
+        ollama_health_fn=lambda: False,
+        shutdown_cb=_on_stop,
+    )
+
+    async def _run():
+        async with TestClient(TestServer(server.build_app())) as client:
+            r = await client.post("/api/shutdown")
+            assert r.status == 200
+            data = await r.json()
+            assert data["ok"] is True
+            await asyncio.sleep(0.35)
+            assert called["count"] == 1
 
     asyncio.run(_run())
