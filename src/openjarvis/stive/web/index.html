@@ -1640,20 +1640,27 @@
       const breath = Math.sin(tSec * 1.8) * 2.2;
       const tilt = appState === 'listening' ? 0.014 : Math.sin(tSec * 0.9) * 0.008;
 
-      // Compute crop framing centered on YuNet face box (or image center)
-      let fcx = 0.5, fcy = 0.45, scaleBase = (rInner * 2.05) / Math.min(iw, ih);
+      // Compute balanced crop framing (keeps full head + Batik shoulders inside HUD circle)
+      const minDim = Math.min(iw, ih);
+      let fcx = 0.5, fcy = 0.48, scaleBase = (rInner * 2.12) / minDim;
       if (lm && Array.isArray(lm.box) && lm.box.length === 4) {
         fcx = lm.box[0] + lm.box[2] * 0.5;
-        fcy = lm.box[1] + lm.box[3] * 0.52;
+        fcy = Math.min(0.54, lm.box[1] + lm.box[3] * 0.65);
         const facePx = Math.max(lm.box[2] * iw, lm.box[3] * ih);
-        if (facePx > 20) {
-          scaleBase = Math.max((rInner * 2.0) / Math.min(iw, ih), (rInner * 1.25) / facePx);
+        if (facePx > 20 && (facePx / minDim) < 0.20) {
+          scaleBase = Math.max((rInner * 2.08) / minDim, (rInner * 1.15) / facePx);
         }
       }
       const drawW = iw * scaleBase;
       const drawH = ih * scaleBase;
-      const dx = cx - fcx * drawW;
-      const dy = cy - fcy * drawH + breath;
+      const minX = cx + rInner - drawW + 4;
+      const maxX = cx - rInner - 4;
+      const minY = cy + rInner - drawH + 4;
+      const maxY = cy - rInner - 4;
+      const rawDx = cx - fcx * drawW;
+      const rawDy = cy - fcy * drawH + breath;
+      const dx = Math.min(maxX, Math.max(minX, rawDx));
+      const dy = Math.min(maxY, Math.max(minY, rawDy));
 
       ctx.save();
       ctx.translate(cx, cy);
@@ -1693,7 +1700,14 @@
           const mx = dx + ((lm.mouth_right[0] + lm.mouth_left[0]) * 0.5) * drawW;
           const my = dy + ((lm.mouth_right[1] + lm.mouth_left[1]) * 0.5) * drawH;
           const mw = Math.hypot((lm.mouth_left[0] - lm.mouth_right[0]) * drawW, (lm.mouth_left[1] - lm.mouth_right[1]) * drawH);
-          drawArticulatedMouth(ctx, mx, my, Math.max(10, mw * 0.56), Math.max(7, mw * 0.42), lipDark, lip, '#f1f5f9');
+          const halfW = Math.max(10, mw * 0.56);
+          const openH = Math.max(7, mw * 0.42);
+          // Soft skin mask over the static closed smile beneath so opening looks clean
+          ctx.fillStyle = skin;
+          ctx.beginPath();
+          ctx.ellipse(mx, my + openH * 0.12, halfW * 1.02, Math.max(openH * 0.62, openH * hud2dMouth.open * 0.92), 0, 0, Math.PI * 2);
+          ctx.fill();
+          drawArticulatedMouth(ctx, mx, my, halfW, openH, lipDark, lip, '#f1f5f9');
         }
       }
       ctx.restore();
