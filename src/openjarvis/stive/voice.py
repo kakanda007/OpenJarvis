@@ -42,6 +42,7 @@ DEFAULT_STT_HOTWORDS = (
     "Hey Andy, Halo Andy, Stop Andy, Andy, cuaca, Jakarta, buka, kurs, berita, "
     "stop listening, stop mendengarkan, Apple Music, Python"
 )
+DEFAULT_TTS_PRONUNCIATIONS = "Stive=Steve"
 SUPPORTED_LANGUAGES = ("id", "en", "ja", "jv")
 LANGUAGE_CHOICES = ("id", "auto", "en", "ja", "jv")
 LANGUAGE_LABELS: dict[str, str] = {
@@ -314,8 +315,24 @@ def normalize_whisper_lang(code: str | None) -> str:
     return "id"
 
 
+def _apply_tts_pronunciations(text: str) -> str:
+    """Apply ``word=spoken`` pronunciation replacements for TTS only."""
+    raw = os.environ.get("ANDY_TTS_PRONUNCIATIONS", DEFAULT_TTS_PRONUNCIATIONS)
+    out = text
+    for entry in (raw or "").replace(";", ",").split(","):
+        item = entry.strip()
+        if "=" not in item:
+            continue
+        word, spoken = item.split("=", 1)
+        word = word.strip()
+        spoken = spoken.strip()
+        if word and spoken:
+            out = re.sub(rf"\b{re.escape(word)}\b", spoken, out, flags=re.IGNORECASE)
+    return out
+
+
 def clean_text_for_tts(text: str) -> str:
-    """Strip markdown syntax and code fences so spoken TTS sounds natural."""
+    """Strip markdown syntax, URLs, and code fences, then apply TTS pronunciations."""
     cleaned = _CODE_BLOCK_RE.sub(" (kode ditampilkan di layar) ", text or "")
     cleaned = _MD_LINK_RE.sub(r"\1", cleaned)
     cleaned = _BARE_URL_RE.sub("", cleaned)
@@ -326,6 +343,7 @@ def clean_text_for_tts(text: str) -> str:
     cleaned = _MULTI_NEWLINE_RE.sub(". ", cleaned)
     cleaned = cleaned.replace("\n", ", ")
     cleaned = _MULTI_SPACE_RE.sub(" ", cleaned)
+    cleaned = _apply_tts_pronunciations(cleaned)
     return cleaned.strip()
 
 

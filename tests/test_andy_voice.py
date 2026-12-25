@@ -30,6 +30,8 @@ def test_clean_text_for_tts():
     assert "link" in cleaned
     assert "print(1)" not in cleaned
     assert "kode ditampilkan di layar" in cleaned
+    assert clean_text_for_tts("Selamat siang, Bos Stive.") == "Selamat siang, Bos Steve."
+    assert clean_text_for_tts("Suasana festive hari ini.") == "Suasana festive hari ini."
 
 
 def test_tts_voice_selection_and_whisper_norm():
