@@ -120,6 +120,18 @@
       letter-spacing: 0.12em;
       font-size: 13px;
     }
+    .brand-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .brand-meta {
+      font-size: 10.5px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
     .status-pill {
       display: inline-flex;
       align-items: center;
@@ -201,7 +213,9 @@
     .hud-btn:hover { color: var(--text); border-color: rgba(56, 189, 248, 0.45); }
     .hud-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
     .hud-btn.stop-btn { color: #fca5a5; border-color: rgba(239, 68, 68, 0.38); }
+    #stopBtn:not(.armed) { opacity: 0.55; }
     .hud-btn.stop-btn.armed {
+      opacity: 1;
       color: #fee2e2;
       background: rgba(239, 68, 68, 0.25);
       border-color: var(--danger);
@@ -293,6 +307,72 @@
       background: var(--panel-2);
       border: 1px solid var(--border);
       border-bottom-left-radius: 4px;
+    }
+    .msg.andy.compare {
+      max-width: 98%;
+      width: 100%;
+      white-space: normal;
+      padding: 10px;
+    }
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .compare-col {
+      background: rgba(7, 11, 20, 0.52);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .compare-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .compare-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+    }
+    .compare-tag.qwen {
+      color: #6ee7b7;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .compare-tag.claude {
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .compare-body {
+      font-size: 13px;
+      line-height: 1.48;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text);
+    }
+    .compare-err {
+      font-size: 12px;
+      color: #fca5a5;
+      white-space: pre-wrap;
+    }
+    .compare-meta {
+      margin-top: auto;
+      font-size: 10.5px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     .msg-meta {
       margin-top: 6px;
@@ -391,6 +471,453 @@
       }
       .stage-wrap { border-right: none; border-bottom: 1px solid var(--border); }
     }
+
+    /* ── Jarvis Core (OpenUltron-inspired Orb & Dark Glass HUD) ── */
+    :root {
+      --j-bg: #050304;
+      --j-accent: #ff2a1a;
+      --j-accent-2: #ff7a2f;
+      --j-hot: #fff2d6;
+      --j-glass: rgba(14, 7, 7, 0.72);
+      --j-border: rgba(255, 65, 50, 0.34);
+      --j-border-soft: rgba(255, 65, 50, 0.18);
+      --j-glow: rgba(255, 42, 26, 0.28);
+      --j-text: #f3f0ee;
+      --j-muted: #988e8c;
+    }
+    body[data-jarvis-theme="jarvis"] {
+      --j-bg: #030812;
+      --j-accent: #00d4ff;
+      --j-accent-2: #38bdf8;
+      --j-hot: #fef08a;
+      --j-glass: rgba(5, 14, 28, 0.74);
+      --j-border: rgba(56, 189, 248, 0.36);
+      --j-border-soft: rgba(56, 189, 248, 0.18);
+      --j-glow: rgba(0, 212, 255, 0.26);
+      --j-text: #e8f4fc;
+      --j-muted: #84a0b8;
+    }
+    #jarvisCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+    .view-jarvis-only { display: none; }
+    body.mode-jarvis {
+      background: var(--j-bg);
+      color: var(--j-text);
+    }
+    body.mode-jarvis .app {
+      display: block;
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+    }
+    body.mode-jarvis .stage-wrap {
+      position: absolute;
+      inset: 0;
+      border-right: none;
+      border-bottom: none;
+      background: radial-gradient(circle at 50% 47%, var(--j-glow) 0%, var(--j-bg) 56%);
+    }
+    body.mode-jarvis #jarvisCanvas { display: block; }
+    body.mode-jarvis .stage-hud-top {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 12;
+      padding: 18px 24px;
+      align-items: flex-start;
+    }
+    body.mode-jarvis .brand-mark { display: none; }
+    body.mode-jarvis .brand-title {
+      color: var(--j-accent);
+      font-size: 16px;
+      letter-spacing: 0.42em;
+      text-shadow: 0 0 14px var(--j-glow);
+    }
+    body.mode-jarvis .brand-meta { color: var(--j-muted); }
+    body.mode-jarvis .view-switch {
+      background: var(--j-glass);
+      border-color: var(--j-border);
+    }
+    body.mode-jarvis .view-btn.active {
+      background: var(--j-accent);
+      color: #050505;
+      box-shadow: 0 0 10px var(--j-glow);
+    }
+    body.mode-jarvis #statusPill { display: none; }
+    .jarvis-top-center {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    .jarvis-top-right {
+      display: none;
+      align-items: center;
+      gap: 14px;
+      pointer-events: auto;
+    }
+    body.mode-jarvis .jarvis-top-right { display: flex; }
+    .jarvis-clock-box {
+      text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      line-height: 1.15;
+    }
+    #jarvisClockTime {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--j-text);
+      letter-spacing: 0.06em;
+    }
+    #jarvisClockDate {
+      font-size: 10px;
+      color: var(--j-muted);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+    .j-icon-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      border: 1px solid var(--j-border);
+      background: var(--j-glass);
+      color: var(--j-text);
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(8px);
+      transition: all 0.15s;
+    }
+    .j-icon-btn:hover { border-color: var(--j-accent); color: var(--j-accent); }
+    #jarvisThemeBtn {
+      border-color: var(--j-border);
+      background: var(--j-glass);
+      color: var(--j-text);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+    }
+    #jarvisThemeBtn:hover { border-color: var(--j-accent); }
+
+    /* Move bottom stage buttons cleanly to top-right cluster / subtle bar in Jarvis mode */
+    body.mode-jarvis .stage-hud-bottom {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: 168px;
+      z-index: 13;
+      width: min(600px, 50vw);
+      margin-top: 0;
+      padding: 0;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+    body.mode-jarvis #waveCanvas { display: none; }
+    body.mode-jarvis .wave-bar-row {
+      justify-content: center;
+      width: 100%;
+    }
+    body.mode-jarvis .stage-actions {
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    body.mode-jarvis .stage-actions .hud-btn {
+      background: var(--j-glass);
+      border-color: var(--j-border-soft);
+      color: var(--j-muted);
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    body.mode-jarvis .stage-actions .hud-btn:hover {
+      border-color: var(--j-accent);
+      color: var(--j-text);
+    }
+
+    /* Floating Collapsible Left TRANSCRIPT Panel (NO backdrop-filter on .side so fixed children escape cleanly) */
+    body.mode-jarvis .side {
+      position: fixed;
+      left: 22px;
+      top: 94px;
+      bottom: 132px;
+      width: min(350px, 28vw);
+      background: transparent;
+      border: none;
+      z-index: 11;
+      pointer-events: none;
+      transition: opacity 0.25s;
+    }
+    body.mode-jarvis .jarvis-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      background: var(--j-glass);
+      border: 1px solid var(--j-border);
+      border-bottom: none;
+      border-radius: 12px 12px 0 0;
+      backdrop-filter: blur(12px);
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    body.mode-jarvis .side.j-collapsed .jarvis-panel-head {
+      border-bottom: 1px solid var(--j-border);
+      border-radius: 12px;
+    }
+    .jarvis-panel-head { display: none; }
+    .j-panel-title {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      color: var(--j-accent);
+      text-transform: uppercase;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .j-chev {
+      background: transparent;
+      border: none;
+      color: var(--j-muted);
+      font-size: 13px;
+      cursor: pointer;
+      padding: 0 2px;
+      transition: transform 0.2s;
+    }
+    .j-collapsed .j-chev { transform: rotate(-90deg); }
+    body.mode-jarvis #messages {
+      background: var(--j-glass);
+      border: 1px solid var(--j-border);
+      border-top: 1px solid var(--j-border-soft);
+      border-radius: 0 0 12px 12px;
+      backdrop-filter: blur(12px);
+      pointer-events: auto;
+      padding: 10px 11px;
+    }
+    body.mode-jarvis .side.j-collapsed #messages { display: none; }
+    body.mode-jarvis .msg.user {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--j-border-soft);
+      color: var(--j-text);
+      font-size: 12.5px;
+    }
+    body.mode-jarvis .msg.andy {
+      background: rgba(0, 0, 0, 0.42);
+      border-color: var(--j-border-soft);
+      font-size: 12.5px;
+    }
+
+    /* Docked Bottom-Center Command Input + Controls */
+    body.mode-jarvis .side-top {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: 86px;
+      width: min(690px, 64vw);
+      padding: 5px 10px;
+      border: 1px solid var(--j-border-soft);
+      border-radius: 10px;
+      background: var(--j-glass);
+      backdrop-filter: blur(12px);
+      justify-content: center;
+      gap: 6px 10px;
+      z-index: 12;
+      pointer-events: auto;
+    }
+    body.mode-jarvis .ctrl-select {
+      background: rgba(0, 0, 0, 0.45);
+      border-color: var(--j-border-soft);
+      color: var(--j-text);
+      font-size: 11px;
+      padding: 3px 6px;
+    }
+    body.mode-jarvis .side-top .hud-btn {
+      font-size: 11px;
+      padding: 3px 8px;
+      margin-left: 0 !important;
+      background: rgba(0, 0, 0, 0.35);
+      border-color: var(--j-border-soft);
+    }
+    body.mode-jarvis .quick-row {
+      display: none;
+    }
+    body.mode-jarvis .composer {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: 30px;
+      width: min(690px, 64vw);
+      margin-top: 0;
+      padding: 8px 10px;
+      border: 1px solid var(--j-border);
+      border-radius: 12px;
+      background: var(--j-glass);
+      box-shadow: 0 0 24px var(--j-glow);
+      backdrop-filter: blur(14px);
+      z-index: 12;
+      pointer-events: auto;
+    }
+    body.mode-jarvis .composer input {
+      background: transparent;
+      border: none;
+      color: var(--j-text);
+      padding: 8px 6px;
+    }
+    body.mode-jarvis .icon-btn {
+      background: rgba(0, 0, 0, 0.45);
+      border-color: var(--j-border);
+      color: var(--j-text);
+      padding: 8px 12px;
+    }
+    body.mode-jarvis .send-btn {
+      background: var(--j-accent);
+      border-color: var(--j-accent);
+      color: #050505;
+      padding: 8px 14px;
+    }
+    body.mode-jarvis .hint {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: 8px;
+      width: min(690px, 64vw);
+      padding: 0 4px;
+      z-index: 11;
+      font-size: 10px;
+      color: var(--j-muted);
+      pointer-events: auto;
+    }
+
+    /* Right Floating SYSTEM & NOW Telemetry Panels */
+    .jarvis-right-panels {
+      display: none;
+      position: fixed;
+      right: 22px;
+      top: 94px;
+      width: min(290px, 24vw);
+      flex-direction: column;
+      gap: 12px;
+      z-index: 11;
+      pointer-events: none;
+      transition: opacity 0.25s;
+    }
+    body.mode-jarvis .jarvis-right-panels { display: flex; }
+    .j-card {
+      background: var(--j-glass);
+      border: 1px solid var(--j-border);
+      border-radius: 12px;
+      backdrop-filter: blur(12px);
+      overflow: hidden;
+      pointer-events: auto;
+    }
+    .j-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--j-border-soft);
+      cursor: pointer;
+    }
+    .j-card.j-collapsed .j-card-head { border-bottom: none; }
+    .j-card.j-collapsed .j-card-body { display: none; }
+    .j-card-body {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+    .j-metric-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .j-metric-val {
+      color: var(--j-text);
+      font-weight: 700;
+      font-size: 13px;
+    }
+    #cpuSparkline {
+      width: 128px;
+      height: 24px;
+      display: block;
+    }
+    .j-bar-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    .j-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--j-accent), var(--j-accent-2));
+      box-shadow: 0 0 8px var(--j-glow);
+      transition: width 0.45s ease;
+    }
+    .j-kv {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10.5px;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+      padding-top: 5px;
+    }
+    .j-kv .k { color: var(--j-muted); letter-spacing: 0.08em; }
+    .j-kv .v { color: var(--j-text); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 165px; }
+    .j-now-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--j-text);
+    }
+    .j-now-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--j-accent);
+      box-shadow: 0 0 8px var(--j-accent);
+    }
+    .j-now-text {
+      border-left: 2px solid var(--j-accent);
+      padding: 2px 0 2px 9px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--j-text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+    }
+    body.mode-jarvis.j-hud-hidden .side,
+    body.mode-jarvis.j-hud-hidden .jarvis-right-panels {
+      opacity: 0;
+      pointer-events: none;
+    }
+    @media (max-width: 960px) {
+      body.mode-jarvis .side {
+        width: calc(100vw - 32px);
+        left: 16px;
+        top: 84px;
+        bottom: auto;
+        max-height: 28vh;
+      }
+      body.mode-jarvis .jarvis-right-panels { display: none; }
+      body.mode-jarvis .side-top,
+      body.mode-jarvis .composer,
+      body.mode-jarvis .hint { width: calc(100vw - 24px); }
+    }
   </style>
 
   <script type="importmap">
@@ -407,6 +934,7 @@
     <section class="stage-wrap">
       <canvas id="stage3d"></canvas>
       <canvas id="hud2dCanvas"></canvas>
+      <canvas id="jarvisCanvas"></canvas>
       <canvas id="fallbackCanvas"></canvas>
 
       <div id="loadBanner">
@@ -417,13 +945,27 @@
       <div class="stage-hud-top">
         <div class="brand">
           <span id="brandDot" class="brand-mark"></span>
-          <span id="brandTitle" class="brand-title">ANDY · 3D AVATAR</span>
+          <div class="brand-stack">
+            <span id="brandTitle" class="brand-title">A · N · D · Y</span>
+            <span id="versionTag" class="brand-meta">memuat versi…</span>
+          </div>
         </div>
-        <div class="view-switch" role="tablist" aria-label="Mode Visual">
-          <button type="button" class="view-btn active" data-view="3d">3D Avatar</button>
-          <button type="button" class="view-btn" data-view="2d">2D HUD</button>
+        <div class="jarvis-top-center">
+          <div class="view-switch" role="tablist" aria-label="Mode Visual">
+            <button type="button" class="view-btn active" data-view="jarvis">Jarvis Core</button>
+            <button type="button" class="view-btn" data-view="3d">3D Avatar</button>
+            <button type="button" class="view-btn" data-view="2d">2D HUD</button>
+          </div>
+          <button id="jarvisThemeBtn" class="hud-btn view-jarvis-only" type="button" title="Ganti tema warna Ultron Merah / Jarvis Cyan">🔥 Ultron</button>
         </div>
         <div id="statusPill" class="status-pill">STANDBY</div>
+        <div class="jarvis-top-right">
+          <div class="jarvis-clock-box">
+            <div id="jarvisClockTime">--:--:--</div>
+            <div id="jarvisClockDate">---</div>
+          </div>
+          <button id="jarvisHudToggle" class="j-icon-btn" type="button" title="Tampilkan / sembunyikan panel HUD">👁</button>
+        </div>
       </div>
 
       <div class="stage-hud-bottom">
@@ -431,7 +973,7 @@
         <div class="wave-bar-row">
           <canvas id="waveCanvas" width="360" height="34"></canvas>
           <div class="stage-actions">
-            <button id="stopBtn" class="hud-btn stop-btn" type="button" title="Hentikan suara, mic, atau permintaan aktif (Esc)">⏹ Stop</button>
+            <button id="stopBtn" class="hud-btn stop-btn" type="button" title="Hentikan suara, mikrofon, atau respons yang sedang berjalan (Esc)">⏹ Stop Suara</button>
             <button id="muteBtn" class="hud-btn" type="button">Suara: ON</button>
             <button id="avatarBtn" class="hud-btn view-3d-only" type="button" title="Ganti model avatar 3D (.glb)">Ganti Avatar</button>
             <input id="avatarFile" type="file" accept=".glb" style="display:none;" />
@@ -440,19 +982,25 @@
             <input id="portraitFile" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" style="display:none;" />
             <button id="photoMouthBtn" class="hud-btn view-2d-only" type="button" style="display:none;" title="Tampilkan/sembunyikan overlay mulut & kedip pada foto">Mulut: ON</button>
             <button id="portraitResetBtn" class="hud-btn view-2d-only" type="button" style="display:none;" title="Kembali ke ilustrasi Indonesia bawaan">Ilustrasi</button>
+            <a id="logDownloadBtn" class="hud-btn" href="/api/logs?download=1" title="Unduh file log andy_ui.log" style="text-decoration:none;">📋 Log</a>
             <button id="shutdownBtn" class="hud-btn stop-btn" type="button" title="Matikan server UI lokal ANDY">Matikan UI</button>
           </div>
         </div>
       </div>
     </section>
 
-    <aside class="side">
+    <aside class="side" id="transcriptPanel">
+      <div class="jarvis-panel-head" id="transcriptHead" title="Klik untuk lipat/buka panel">
+        <span class="j-panel-title">Transcript</span>
+        <button type="button" class="j-chev" aria-label="Lipat panel">⌄</button>
+      </div>
       <div class="side-top">
-        <label class="ctrl-label">Mode
-          <select id="modeSel" class="ctrl-select">
-            <option value="auto">auto</option>
-            <option value="ollama">ollama</option>
-            <option value="classai">classai</option>
+        <label class="ctrl-label">AI
+          <select id="modeSel" class="ctrl-select" title="Pilih model AI: Auto, Qwen (lokal), Claude (cloud), atau Compare">
+            <option value="auto">Auto (Hybrid)</option>
+            <option value="ollama">Qwen (Lokal)</option>
+            <option value="classai">Claude (Cloud)</option>
+            <option value="compare">Compare (Qwen vs Claude)</option>
           </select>
         </label>
         <label class="ctrl-label">Bahasa
@@ -465,11 +1013,16 @@
           </select>
         </label>
         <label class="ctrl-label">TTS
-          <select id="ttsSel" class="ctrl-select">
-            <option value="auto">edge/auto</option>
-            <option value="edge">edge</option>
-            <option value="classai">classai</option>
-            <option value="piper">piper</option>
+          <select id="ttsSel" class="ctrl-select" title="Sumber suara (Edge gratis / ClassAI cloud / Piper offline)">
+            <option value="auto">Auto (Edge gratis → Offline)</option>
+            <option value="edge">Edge TTS (Online gratis)</option>
+            <option value="classai">ClassAI (Cloud TTS)</option>
+            <option value="piper">Piper (Offline · khusus EN)</option>
+          </select>
+        </label>
+        <label class="ctrl-label">Mic
+          <select id="micSel" class="ctrl-select" style="max-width:170px;" title="Pilih perangkat mikrofon">
+            <option value="">Auto (MacBook Mic)</option>
           </select>
         </label>
         <button id="clearBtn" class="hud-btn" type="button" style="margin-left:auto;">Hapus Chat</button>
@@ -496,9 +1049,50 @@
 
       <div class="hint">
         <span id="visemeReadout">viseme: sil</span>
+        <span id="liveClock" class="brand-meta"></span>
         <span id="engineReadout">local + classai</span>
       </div>
     </aside>
+
+    <div class="jarvis-right-panels view-jarvis-only">
+      <section class="j-card" id="systemCard">
+        <div class="j-card-head" id="systemHead">
+          <span class="j-panel-title">System</span>
+          <button type="button" class="j-chev" aria-label="Lipat panel">⌄</button>
+        </div>
+        <div class="j-card-body">
+          <div class="j-metric-row">
+            <div>
+              <div style="font-size:9.5px;color:var(--j-muted);letter-spacing:0.12em;">CPU</div>
+              <div class="j-metric-val" id="jCpuVal">--%</div>
+            </div>
+            <canvas id="cpuSparkline" width="128" height="24"></canvas>
+          </div>
+          <div>
+            <div class="j-metric-row" style="margin-bottom:4px;">
+              <span style="font-size:9.5px;color:var(--j-muted);letter-spacing:0.12em;">RAM</span>
+              <span style="font-size:10.5px;color:var(--j-text);" id="jRamVal">-- / -- GB</span>
+            </div>
+            <div class="j-bar-track"><div class="j-bar-fill" id="jRamBar"></div></div>
+          </div>
+          <div class="j-kv"><span class="k">MODEL</span><span class="v" id="jModelVal">-</span></div>
+          <div class="j-kv"><span class="k">SPEED</span><span class="v" id="jSpeedVal">Belum ada</span></div>
+          <div class="j-kv"><span class="k">EARS</span><span class="v" id="jEarsVal">mlx-whisper · id</span></div>
+          <div class="j-kv"><span class="k">VOICE</span><span class="v" id="jVoiceVal">edge-tts</span></div>
+          <div class="j-kv"><span class="k">UPTIME</span><span class="v" id="jUptimeVal">0s</span></div>
+        </div>
+      </section>
+
+      <section class="j-card" id="nowCard">
+        <div class="j-card-head" id="nowHead">
+          <span class="j-panel-title">Now</span>
+          <span class="j-now-state"><span class="j-now-dot" id="jNowDot"></span><span id="jNowState">Standby</span></span>
+        </div>
+        <div class="j-card-body">
+          <div class="j-now-text" id="jNowText">Siap menerima perintah, Ka.</div>
+        </div>
+      </section>
+    </div>
   </div>
 
   <audio id="replyAudio" preload="auto"></audio>
@@ -507,6 +1101,29 @@
     const stageCanvas = document.getElementById('stage3d');
     const hud2dCanvas = document.getElementById('hud2dCanvas');
     const hud2dCtx = hud2dCanvas.getContext('2d');
+    const jarvisCanvas = document.getElementById('jarvisCanvas');
+    const jarvisCtx = jarvisCanvas.getContext('2d');
+    const jarvisThemeBtn = document.getElementById('jarvisThemeBtn');
+    const jarvisHudToggle = document.getElementById('jarvisHudToggle');
+    const jarvisClockTime = document.getElementById('jarvisClockTime');
+    const jarvisClockDate = document.getElementById('jarvisClockDate');
+    const transcriptPanel = document.getElementById('transcriptPanel');
+    const transcriptHead = document.getElementById('transcriptHead');
+    const systemCard = document.getElementById('systemCard');
+    const systemHead = document.getElementById('systemHead');
+    const nowCard = document.getElementById('nowCard');
+    const nowHead = document.getElementById('nowHead');
+    const jCpuVal = document.getElementById('jCpuVal');
+    const cpuSparkline = document.getElementById('cpuSparkline');
+    const jRamVal = document.getElementById('jRamVal');
+    const jRamBar = document.getElementById('jRamBar');
+    const jModelVal = document.getElementById('jModelVal');
+    const jSpeedVal = document.getElementById('jSpeedVal');
+    const jEarsVal = document.getElementById('jEarsVal');
+    const jVoiceVal = document.getElementById('jVoiceVal');
+    const jUptimeVal = document.getElementById('jUptimeVal');
+    const jNowState = document.getElementById('jNowState');
+    const jNowText = document.getElementById('jNowText');
     const fallbackCanvas = document.getElementById('fallbackCanvas');
     const brandTitle = document.getElementById('brandTitle');
     const viewBtns = Array.from(document.querySelectorAll('.view-btn'));
@@ -537,8 +1154,11 @@
     const modeSel = document.getElementById('modeSel');
     const langSel = document.getElementById('langSel');
     const ttsSel = document.getElementById('ttsSel');
+    const micSel = document.getElementById('micSel');
     const visemeReadout = document.getElementById('visemeReadout');
     const engineReadout = document.getElementById('engineReadout');
+    const versionTag = document.getElementById('versionTag');
+    const liveClock = document.getElementById('liveClock');
     const bootMeta = document.getElementById('bootMeta');
     const audioEl = document.getElementById('replyAudio');
 
@@ -588,24 +1208,67 @@
     }
 
     // Web Audio API analyser for real-time waveform & envelope
+    // IMPORTANT: Never attach createMediaElementSource(audioEl) while AudioContext is suspended,
+    // or the browser routes <audio> into silence after an async fetch()!
     let audioCtx = null;
     let analyser = null;
     let freqData = null;
+    let mediaSrcAttached = false;
 
-    function ensureAudioAnalyser() {
-      if (audioCtx) return;
+    function unlockAudioContext() {
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
-        audioCtx = new AC();
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    function ensureAudioAnalyser() {
+      if (mediaSrcAttached || !audioCtx || audioCtx.state !== 'running') return;
+      try {
         const src = audioCtx.createMediaElementSource(audioEl);
         analyser = audioCtx.createAnalyser();
         analyser.fftSize = 128;
         src.connect(analyser);
         analyser.connect(audioCtx.destination);
         freqData = new Uint8Array(analyser.frequencyBinCount);
+        mediaSrcAttached = true;
       } catch (_) {}
     }
+
+    async function playAudioUrlDirect(audioUrl, label = '') {
+      if (!audioUrl) return;
+      unlockAudioContext();
+      if (audioCtx && audioCtx.state === 'suspended') {
+        try {
+          await Promise.race([
+            audioCtx.resume(),
+            new Promise((resolve) => setTimeout(resolve, 250)),
+          ]);
+        } catch (_) {}
+      }
+      ensureAudioAnalyser();
+      try {
+        audioEl.muted = false;
+        audioEl.volume = 1.0;
+        audioEl.src = audioUrl;
+        audioEl.load();
+        if (label) activeReplyText = label;
+        setState('speaking');
+        updateSubtitle('');
+        await audioEl.play();
+      } catch (err) {
+        console.warn('Audio play blocked:', err);
+        setState('standby');
+        showHudToast('🔇 Suara diblokir browser — klik tombol 🔊 Putar di pesan, Ka.', 4500);
+      }
+    }
+
+    window.addEventListener('pointerdown', unlockAudioContext, { passive: true });
+    window.addEventListener('keydown', unlockAudioContext, { passive: true });
 
     function getAudioEnergy() {
       if (!analyser || !freqData || audioEl.paused) return 0;
@@ -636,7 +1299,7 @@
         .replace(/>/g, '&gt;');
     }
 
-    function appendMessage(role, text, meta = '', sources = []) {
+    function appendMessage(role, text, meta = '', sources = [], audioUrl = '') {
       const div = document.createElement('div');
       div.className = `msg ${role}`;
       div.innerHTML = escapeHtml(text);
@@ -653,12 +1316,116 @@
         }
         div.appendChild(sWrap);
       }
-      if (meta) {
+      if (meta || audioUrl) {
         const m = document.createElement('div');
         m.className = 'msg-meta';
-        m.textContent = meta;
+        if (meta) m.appendChild(document.createTextNode(meta));
+        if (audioUrl) {
+          const playBtn = document.createElement('button');
+          playBtn.type = 'button';
+          playBtn.className = 'hud-btn';
+          playBtn.style.cssText = 'padding:1px 7px;font-size:10.5px;margin-left:6px;border-radius:999px;vertical-align:middle;';
+          playBtn.textContent = '🔊 Putar';
+          playBtn.title = 'Putar ulang suara balasan ini';
+          playBtn.addEventListener('click', () => playAudioUrlDirect(audioUrl, text));
+          m.appendChild(playBtn);
+        }
         div.appendChild(m);
       }
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function formatTtsMeta(data) {
+      if (!data) return '';
+      if (data.tts_label) return data.tts_label;
+      if (muted || !data.tts_backend || data.tts_backend === 'none') {
+        return data.tts_warning ? `Suara: gagal (${data.tts_warning})` : 'Suara: OFF';
+      }
+      const ms = data.tts_ms ? ` · ${Math.round(data.tts_ms)} ms` : '';
+      const voice = data.tts_voice ? ` · ${data.tts_voice}` : '';
+      if (data.tts_backend === 'classai') return `Suara: ClassAI (cloud)${voice}${ms}`;
+      if (data.tts_backend === 'edge' || data.tts_backend === 'edge-tts') return `Suara: Edge TTS (online gratis)${voice}${ms}`;
+      if (data.tts_backend === 'piper') return `Suara: Offline (Piper)${voice}${ms}`;
+      if (data.tts_backend === 'say') return `Suara: Offline (macOS say)${voice}${ms}`;
+      return `Suara: ${data.tts_backend}${voice}${ms}`;
+    }
+
+    function appendCompareMessage(data) {
+      const div = document.createElement('div');
+      div.className = 'msg andy compare';
+
+      const grid = document.createElement('div');
+      grid.className = 'compare-grid';
+
+      const cols = [
+        { key: 'qwen', label: 'Qwen (Lokal)', cls: 'qwen', info: data.qwen || {} },
+        { key: 'claude', label: 'Claude (Cloud)', cls: 'claude', info: data.claude || {} },
+      ];
+      for (const col of cols) {
+        const card = document.createElement('div');
+        card.className = 'compare-col';
+        const head = document.createElement('div');
+        head.className = 'compare-head';
+        const tag = document.createElement('span');
+        tag.className = `compare-tag ${col.cls}`;
+        tag.textContent = col.label;
+        head.appendChild(tag);
+        card.appendChild(head);
+
+        if (col.info.error && !col.info.reply) {
+          const errEl = document.createElement('div');
+          errEl.className = 'compare-err';
+          errEl.textContent = `Gagal: ${col.info.error}`;
+          card.appendChild(errEl);
+        } else {
+          const body = document.createElement('div');
+          body.className = 'compare-body';
+          body.textContent = col.info.reply || '(kosong)';
+          card.appendChild(body);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'compare-meta';
+        meta.textContent = col.info.badge || col.info.model || '';
+        card.appendChild(meta);
+        grid.appendChild(card);
+      }
+      div.appendChild(grid);
+
+      if (data.sources && data.sources.length) {
+        const sWrap = document.createElement('div');
+        sWrap.className = 'msg-sources';
+        for (const s of data.sources) {
+          const a = document.createElement('a');
+          a.href = s.url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = s.title || s.url;
+          sWrap.appendChild(a);
+        }
+        div.appendChild(sWrap);
+      }
+
+      const foot = document.createElement('div');
+      foot.className = 'msg-meta';
+      const footParts = ['Dibacakan: Claude (fallback Qwen)'];
+      const ttsText = formatTtsMeta(data);
+      if (ttsText) footParts.push(ttsText);
+      if (data.tts_warning && !ttsText.includes('gagal')) footParts.push(`TTS warn: ${data.tts_warning}`);
+      foot.appendChild(document.createTextNode(footParts.join(' · ')));
+      if (data.audio_url) {
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'hud-btn';
+        playBtn.style.cssText = 'padding:1px 7px;font-size:10.5px;margin-left:6px;border-radius:999px;vertical-align:middle;';
+        playBtn.textContent = '🔊 Putar';
+        playBtn.title = 'Putar ulang suara balasan ini';
+        playBtn.addEventListener('click', () => playAudioUrlDirect(data.audio_url, data.reply || ''));
+        foot.appendChild(playBtn);
+      }
+      div.appendChild(foot);
+
       messagesEl.appendChild(div);
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
@@ -770,7 +1537,17 @@
       const gap = w / bars;
       for (let i = 0; i < bars; i++) {
         const wave = Math.abs(Math.sin(tSec * 5.2 + i * 0.42) * Math.cos(tSec * 2.1 - i * 0.28));
-        const base = appState === 'standby' ? 3 : appState === 'thinking' ? 4 + wave * 9 : 4 + wave * (10 + energy * 20);
+        let base;
+        if (appState === 'listening') {
+          const level = Math.min(1, micLevel * 8.5);
+          base = level > 0.04 ? (4 + wave * (6 + level * 26)) : (3 + Math.abs(Math.sin(tSec * 2.4 + i * 0.35)) * 2.5);
+        } else if (appState === 'standby') {
+          base = 3;
+        } else if (appState === 'thinking') {
+          base = 4 + wave * 9;
+        } else {
+          base = 4 + wave * (10 + energy * 20);
+        }
         const bh = Math.min(h - 4, base);
         waveCtx.fillStyle = color;
         waveCtx.globalAlpha = appState === 'standby' ? 0.35 : 0.85;
@@ -926,7 +1703,7 @@
         let lastWord = '';
         function animate(now) {
           requestAnimationFrame(animate);
-          if (activeView === '2d') return;
+          if (activeView !== '3d') return;
           const tSec = now * 0.001;
           const energy = getAudioEnergy();
           const sync = sampleLipSync(now);
@@ -1029,6 +1806,9 @@
       activeViseme = 'sil';
 
       if (muted || !data.audio_url) {
+        if (!muted && data.tts_warning) {
+          showHudToast(`⚠️ Suara tidak tersedia: ${data.tts_warning}`, 5000);
+        }
         if (activeVisemes.length && !muted) {
           synthFallbackStart = performance.now();
           synthFallbackPlaying = true;
@@ -1042,18 +1822,26 @@
       }
 
       try {
-        ensureAudioAnalyser();
+        unlockAudioContext();
         if (audioCtx && audioCtx.state === 'suspended') {
-          await audioCtx.resume();
+          await Promise.race([
+            audioCtx.resume(),
+            new Promise((resolve) => setTimeout(resolve, 250)),
+          ]);
         }
+        ensureAudioAnalyser();
         if (mySeq !== undefined && mySeq !== speechSeq) return;
+        audioEl.muted = false;
+        audioEl.volume = 1.0;
         audioEl.src = data.audio_url;
+        audioEl.load();
         setState('speaking');
         updateSubtitle('');
         await audioEl.play();
       } catch (err) {
         console.warn('Audio autoplay blocked:', err);
         setState('standby');
+        showHudToast('🔇 Suara diblokir browser — klik tombol 🔊 Putar di pesan, Ka.', 4500);
       }
     }
 
@@ -1178,16 +1966,20 @@
         appState !== 'standby' ||
         isRecording ||
         Boolean(activeFetchCtrl) ||
+        Boolean(audioEl.currentSrc) ||
         !audioEl.paused ||
         synthFallbackPlaying;
       speechSeq++;
       ignoreWsStateUntilNextTurn = true;
       if (isRecording && mediaRecorder) {
         cancelMicFlag = true;
+        stopMicVad();
         try { mediaRecorder.stop(); } catch (_) {}
         isRecording = false;
         micBtn.classList.remove('recording');
         micBtn.textContent = '🎙️';
+      } else {
+        stopMicVad();
       }
       if (activeFetchCtrl) {
         try { activeFetchCtrl.abort(); } catch (_) {}
@@ -1212,12 +2004,18 @@
       visemeReadout.textContent = 'viseme: sil';
       sendBtn.disabled = false;
       setState('standby');
-      showHudToast(wasBusy ? '⏹ Dihentikan, Ka.' : 'Sudah standby, Ka.', 1800);
+      showHudToast(
+        wasBusy
+          ? '⏹ Suara/proses dihentikan, Ka.'
+          : 'Tidak ada suara/mic aktif. Klik "Matikan UI" untuk menutup server.',
+        wasBusy ? 1800 : 2400
+      );
     }
 
     async function sendChat(text) {
       const clean = (text || '').trim();
       if (!clean) return;
+      unlockAudioContext();
       if (activeFetchCtrl) {
         try { activeFetchCtrl.abort(); } catch (_) {}
       }
@@ -1242,12 +2040,15 @@
           setState('standby');
           return;
         }
-        const metaParts = [data.badge];
-        if (data.tts_backend && data.tts_backend !== 'none') {
-          metaParts.push(`${data.tts_backend}${data.tts_ms ? ' ' + Math.round(data.tts_ms) + 'ms' : ''}`);
+        if (data.compare) {
+          appendCompareMessage(data);
+        } else {
+          const metaParts = [data.badge];
+          const ttsText = formatTtsMeta(data);
+          if (ttsText) metaParts.push(ttsText);
+          if (data.tts_warning && !ttsText.includes('gagal')) metaParts.push(`TTS warn: ${data.tts_warning}`);
+          appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || [], data.audio_url || '');
         }
-        if (data.tts_warning) metaParts.push(`TTS warn: ${data.tts_warning}`);
-        appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || []);
         await playSpeechResponse(data, mySeq);
       } catch (err) {
         if (err && err.name === 'AbortError') {
@@ -1262,17 +2063,107 @@
       }
     }
 
-    // Browser Push-to-Talk microphone -> POST /api/voice (mlx-whisper)
+    // Browser Push-to-Talk microphone with device selector, live RMS meter & auto-stop silence VAD
+    const VIRTUAL_MIC_RE = /blackhole|teams\s+audio|soundflower|loopback|vb-cable|zoomaudio|virtual|ndi|iphone/i;
+    const MAC_BUILTIN_MIC_RE = /macbook|built-?in|internal/i;
     let mediaRecorder = null;
     let recChunks = [];
     let isRecording = false;
+    let micStreamCtx = null;
+    let micAnalyser = null;
+    let micTimeData = null;
+    let micVadRaf = null;
+    let micLevel = 0;
+
+    function pickBestMicDevice(devices) {
+      const inputs = (devices || []).filter((d) => d.kind === 'audioinput' && d.deviceId);
+      if (!inputs.length) return null;
+      const nonVirtual = inputs.filter((d) => !VIRTUAL_MIC_RE.test(d.label || ''));
+      const builtin = nonVirtual.find((d) => MAC_BUILTIN_MIC_RE.test(d.label || ''));
+      if (builtin) return builtin;
+      const nonDefault = nonVirtual.find((d) => d.deviceId !== 'default');
+      if (nonDefault) return nonDefault;
+      return nonVirtual[0] || inputs[0];
+    }
+
+    async function refreshMicDevices(autoPick = false) {
+      if (!micSel || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        const inputs = all.filter((d) => d.kind === 'audioinput');
+        const savedId = localStorage.getItem('andy_ui_mic_id') || '';
+        const prevVal = micSel.value || savedId;
+        micSel.innerHTML = '';
+        const autoOpt = document.createElement('option');
+        autoOpt.value = '';
+        autoOpt.textContent = 'Auto (MacBook Mic)';
+        micSel.appendChild(autoOpt);
+        inputs.forEach((d, idx) => {
+          const opt = document.createElement('option');
+          opt.value = d.deviceId;
+          opt.textContent = d.label || `Mikrofon #${idx + 1}`;
+          micSel.appendChild(opt);
+        });
+        if (prevVal && inputs.some((d) => d.deviceId === prevVal)) {
+          micSel.value = prevVal;
+        } else if (autoPick || (!savedId && !micSel.value)) {
+          const best = pickBestMicDevice(inputs);
+          if (best && best.label) {
+            micSel.value = best.deviceId;
+          }
+        }
+        return inputs;
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function shortMicName(label) {
+      const clean = (label || 'Mikrofon').replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+      return clean.length > 26 ? clean.slice(0, 25) + '…' : clean;
+    }
+
+    function describeSilentMic(activeLabel, maxRms) {
+      const name = activeLabel || 'Mikrofon';
+      if (VIRTUAL_MIC_RE.test(name)) {
+        return `Mikrofon '${name}' tidak menangkap suara. Pilih 'MacBook Pro Microphone' di dropdown Mic (kanan atas).`;
+      }
+      if (maxRms < 0.0005) {
+        return `Audio dari '${name}' kosong (0%). Cek izin Microphone untuk browser di macOS System Settings → Privacy & Security → Microphone, lalu restart browser.`;
+      }
+      return `Suara terlalu pelan dari '${name}' (peak ${(maxRms * 100).toFixed(1)}%). Coba bicara lebih dekat atau naikkan Input Volume macOS.`;
+    }
+
+    function stopMicVad() {
+      if (micVadRaf) {
+        cancelAnimationFrame(micVadRaf);
+        micVadRaf = null;
+      }
+      micLevel = 0;
+      micAnalyser = null;
+      micTimeData = null;
+      if (micStreamCtx) {
+        try { micStreamCtx.close(); } catch (_) {}
+        micStreamCtx = null;
+      }
+    }
+
+    function finishMicRecording() {
+      if (!isRecording || !mediaRecorder) return;
+      isRecording = false;
+      micBtn.classList.remove('recording');
+      micBtn.textContent = '🎙️';
+      stopMicVad();
+      try {
+        if (mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      } catch (_) {}
+    }
 
     async function toggleMic() {
+      unlockAudioContext();
       if (isRecording && mediaRecorder) {
-        mediaRecorder.stop();
-        isRecording = false;
-        micBtn.classList.remove('recording');
-        micBtn.textContent = '🎙️';
+        showHudToast('⏳ Mengenali suara…', 6000);
+        finishMicRecording();
         return;
       }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -1282,30 +2173,90 @@
       try {
         // Stop any current playback before listening
         if (!audioEl.paused) audioEl.pause();
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stopMicVad();
+
+        const savedMicId = localStorage.getItem('andy_ui_mic_id') || '';
+        const selectedId = (micSel && micSel.value) || savedMicId;
+        let preferredId = selectedId;
+        if (!preferredId && navigator.mediaDevices.enumerateDevices) {
+          try {
+            const preList = await navigator.mediaDevices.enumerateDevices();
+            const labeled = preList.filter((d) => d.kind === 'audioinput' && d.label);
+            if (labeled.length) {
+              const best = pickBestMicDevice(labeled);
+              if (best) preferredId = best.deviceId;
+            }
+          } catch (_) {}
+        }
+
+        const baseAudio = {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        };
+        let stream = await navigator.mediaDevices.getUserMedia({
+          audio: preferredId ? { ...baseAudio, deviceId: { exact: preferredId } } : baseAudio,
+        }).catch(async () => navigator.mediaDevices.getUserMedia({ audio: baseAudio }));
+
+        // Refresh device labels now that permission is granted & auto-rescue virtual mic
+        const inputs = await refreshMicDevices(false);
+        let activeTrack = stream.getAudioTracks()[0];
+        let activeLabel = (activeTrack && activeTrack.label) || '';
+        if (!savedMicId && VIRTUAL_MIC_RE.test(activeLabel)) {
+          const best = pickBestMicDevice(inputs);
+          const curId = activeTrack && activeTrack.getSettings ? activeTrack.getSettings().deviceId : '';
+          if (best && best.deviceId && best.deviceId !== curId && !VIRTUAL_MIC_RE.test(best.label || '')) {
+            try {
+              stream.getTracks().forEach((t) => t.stop());
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: { ...baseAudio, deviceId: { exact: best.deviceId } },
+              });
+              activeTrack = stream.getAudioTracks()[0];
+              activeLabel = (activeTrack && activeTrack.label) || best.label || '';
+              if (micSel) micSel.value = best.deviceId;
+            } catch (_) {}
+          }
+        } else if (micSel && !micSel.value && activeTrack && activeTrack.getSettings) {
+          const curId = activeTrack.getSettings().deviceId;
+          if (curId && inputs.some((d) => d.deviceId === curId)) {
+            micSel.value = curId;
+          }
+        }
+
         recChunks = [];
         const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus'
-          : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '');
+          : (MediaRecorder.isTypeSupported('audio/webm')
+            ? 'audio/webm'
+            : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''));
+        const uploadName = mime.includes('mp4')
+          ? 'voice.mp4'
+          : (mime.includes('ogg') ? 'voice.ogg' : 'voice.webm');
+        let maxRmsSeen = 0;
+        const capturedMicLabel = activeLabel;
+
         mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
         mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) recChunks.push(e.data); };
         mediaRecorder.onstop = async () => {
+          stopMicVad();
           stream.getTracks().forEach((t) => t.stop());
           if (cancelMicFlag) {
             cancelMicFlag = false;
             setState('standby');
             return;
           }
-          const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+          const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || mime || 'audio/webm' });
           if (blob.size < 400) {
+            showHudToast('Rekaman terlalu singkat, coba bicara lagi Ka.', 2600);
             setState('standby');
             return;
           }
           setState('thinking');
+          showHudToast('⏳ Mengenali suara…', 10000);
           ignoreWsStateUntilNextTurn = false;
           const mySeq = ++speechSeq;
           const fd = new FormData();
-          fd.append('audio', blob, 'voice.webm');
+          fd.append('audio', blob, uploadName);
           fd.append('speak', muted ? 'false' : 'true');
           const ctrl = new AbortController();
           activeFetchCtrl = ctrl;
@@ -1319,13 +2270,25 @@
               return;
             }
             if (data.empty || !data.transcript) {
+              if (data.silent || maxRmsSeen < 0.0005 || VIRTUAL_MIC_RE.test(capturedMicLabel)) {
+                const diag = describeSilentMic(capturedMicLabel, Math.max(maxRmsSeen, Number(data.audio_peak || 0)));
+                showHudToast(diag, 4500);
+                appendMessage('andy', diag);
+              } else {
+                showHudToast('Suara belum tertangkap jelas, coba ulangi Ka.', 2600);
+              }
               setState('standby');
               return;
             }
             appendMessage('user', data.transcript, `STT · ${Math.round(data.transcript_ms || 0)} ms`);
-            const metaParts = [data.badge];
-            if (data.tts_backend && data.tts_backend !== 'none') metaParts.push(data.tts_backend);
-            appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || []);
+            if (data.compare) {
+              appendCompareMessage(data);
+            } else {
+              const metaParts = [data.badge];
+              const ttsText = formatTtsMeta(data);
+              if (ttsText) metaParts.push(ttsText);
+              appendMessage('andy', data.reply, metaParts.filter(Boolean).join(' · '), data.sources || [], data.audio_url || '');
+            }
             await playSpeechResponse(data, mySeq);
           } catch (err) {
             if (err && err.name === 'AbortError') {
@@ -1338,14 +2301,99 @@
             if (activeFetchCtrl === ctrl) activeFetchCtrl = null;
           }
         };
-        mediaRecorder.start();
+        mediaRecorder.start(150);
         ignoreWsStateUntilNextTurn = false;
         speechSeq++;
         isRecording = true;
         micBtn.classList.add('recording');
         micBtn.textContent = '⏹️';
         setState('listening');
+        showHudToast(`🎙️ [${shortMicName(activeLabel)}] Bicara sekarang… (otomatis kirim saat hening, atau klik ⏹)`, 26000);
+
+        // Attach live RMS analyser + auto-stop silence VAD
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            micStreamCtx = new AC();
+            if (micStreamCtx.state === 'suspended') {
+              micStreamCtx.resume().catch(() => {});
+            }
+            const src = micStreamCtx.createMediaStreamSource(stream);
+            micAnalyser = micStreamCtx.createAnalyser();
+            micAnalyser.fftSize = 512;
+            src.connect(micAnalyser);
+            micTimeData = new Float32Array(micAnalyser.fftSize);
+
+            const SPEECH_THRESH = 0.010;
+            const SILENCE_THRESH = 0.007;
+            const SPEECH_CONFIRM_MS = 100;
+            const SILENCE_MS = 1350;
+            const NO_SPEECH_TIMEOUT_MS = 8500;
+            const MAX_RECORD_MS = 25000;
+            const recStartedAt = performance.now();
+            let speechAboveSince = 0;
+            let heardSpeech = false;
+            let silenceSince = 0;
+
+            const tickVad = (now) => {
+              if (!isRecording || !micAnalyser || !micTimeData) return;
+              micAnalyser.getFloatTimeDomainData(micTimeData);
+              let sumSq = 0;
+              for (let i = 0; i < micTimeData.length; i++) {
+                const v = micTimeData[i];
+                sumSq += v * v;
+              }
+              const rms = Math.sqrt(sumSq / micTimeData.length);
+              if (rms > maxRmsSeen) maxRmsSeen = rms;
+              micLevel = micLevel * 0.65 + rms * 0.35;
+
+              const elapsed = now - recStartedAt;
+              if (!heardSpeech) {
+                if (rms > SPEECH_THRESH) {
+                  if (!speechAboveSince) speechAboveSince = now;
+                  if (now - speechAboveSince >= SPEECH_CONFIRM_MS) {
+                    heardSpeech = true;
+                    silenceSince = 0;
+                    subtitleBox.textContent = '🎙️ Mendengar suara Anda…';
+                    subtitleBox.classList.add('visible');
+                  }
+                } else {
+                  speechAboveSince = 0;
+                  if (elapsed >= NO_SPEECH_TIMEOUT_MS) {
+                    cancelMicFlag = true;
+                    finishMicRecording();
+                    const diag = describeSilentMic(capturedMicLabel, maxRmsSeen);
+                    showHudToast(diag, 4500);
+                    appendMessage('andy', diag);
+                    return;
+                  }
+                }
+              } else {
+                if (rms < SILENCE_THRESH) {
+                  if (!silenceSince) silenceSince = now;
+                  if (now - silenceSince >= SILENCE_MS) {
+                    showHudToast('⏳ Mengenali suara…', 10000);
+                    finishMicRecording();
+                    return;
+                  }
+                } else {
+                  silenceSince = 0;
+                }
+              }
+
+              if (elapsed >= MAX_RECORD_MS) {
+                showHudToast('⏳ Mengenali suara…', 10000);
+                finishMicRecording();
+                return;
+              }
+
+              micVadRaf = requestAnimationFrame(tickVad);
+            };
+            micVadRaf = requestAnimationFrame(tickVad);
+          }
+        } catch (_) {}
       } catch (err) {
+        stopMicVad();
         appendMessage('andy', `Akses mikrofon ditolak: ${err.message || err}`);
         setState('standby');
       }
@@ -1363,12 +2411,366 @@
       } catch (_) {}
     }
 
-    // ── Opsi 2: 2D / Semi-Realistis Portrait + HUD Hologram Jarvis ──
+    // ── Jarvis Core (OpenUltron-style Orb) + 3D Avatar + 2D HUD Switcher ──
     const urlViewParam = new URLSearchParams(location.search).get('view');
-    let activeView = (urlViewParam === '2d' || urlViewParam === '3d')
+    const normalizeView = (v) => (v === '3d' || v === '2d' || v === 'jarvis') ? v : 'jarvis';
+    let activeView = (urlViewParam === '2d' || urlViewParam === '3d' || urlViewParam === 'jarvis')
       ? urlViewParam
-      : (localStorage.getItem('andy_ui_view') || '3d');
+      : normalizeView(localStorage.getItem('andy_ui_view_v2') || 'jarvis');
+    let jarvisTheme = (localStorage.getItem('andy_jarvis_theme') === 'jarvis') ? 'jarvis' : 'ultron';
     let threeBooted = false;
+    let telemetryTimer = null;
+    const cpuHistory = [];
+    const JARVIS_PALETTES = {
+      ultron: {
+        bgInner: 'rgba(130, 16, 12, 0.34)',
+        bgMid: 'rgba(36, 5, 5, 0.22)',
+        primary: '#ff2a1a',
+        secondary: '#ff7a2f',
+        hot: '#fff2d6',
+        ring: 'rgba(255, 65, 50, ',
+        text: '#f3f0ee',
+        muted: 'rgba(243, 240, 238, 0.56)',
+      },
+      jarvis: {
+        bgInner: 'rgba(0, 150, 220, 0.30)',
+        bgMid: 'rgba(6, 28, 56, 0.24)',
+        primary: '#00d4ff',
+        secondary: '#38bdf8',
+        hot: '#fef08a',
+        ring: 'rgba(56, 189, 248, ',
+        text: '#e8f4fc',
+        muted: 'rgba(232, 244, 252, 0.56)',
+      },
+    };
+
+    function applyJarvisTheme() {
+      document.body.setAttribute('data-jarvis-theme', jarvisTheme);
+      if (jarvisThemeBtn) {
+        jarvisThemeBtn.textContent = jarvisTheme === 'ultron' ? '🔥 Ultron' : '⚡ Jarvis';
+      }
+    }
+    applyJarvisTheme();
+
+    // 140 orbiting 3D micro-particles for the living energy core
+    const jarvisParticles = Array.from({ length: 140 }, (_, i) => {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / 140);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      return {
+        phi,
+        theta,
+        rFrac: 0.42 + (Math.sin(i * 12.9898) * 0.5 + 0.5) * 0.55,
+        speed: 0.22 + ((i * 7) % 13) * 0.032,
+        size: 1.0 + ((i * 3) % 5) * 0.45,
+        phase: i * 0.37,
+      };
+    });
+
+    function drawCpuSparkline() {
+      if (!cpuSparkline) return;
+      const ctx = cpuSparkline.getContext('2d');
+      const w = cpuSparkline.width;
+      const h = cpuSparkline.height;
+      ctx.clearRect(0, 0, w, h);
+      const pal = JARVIS_PALETTES[jarvisTheme] || JARVIS_PALETTES.ultron;
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, h - 1);
+      ctx.lineTo(w, h - 1);
+      ctx.stroke();
+      if (cpuHistory.length < 2) return;
+      ctx.beginPath();
+      cpuHistory.forEach((v, idx) => {
+        const x = (idx / Math.max(1, cpuHistory.length - 1)) * w;
+        const y = h - 2 - (Math.min(100, Math.max(0, v)) / 100) * (h - 5);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = pal.primary;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    function formatUptime(sec) {
+      const s = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const rem = s % 60;
+      if (h > 0) return `${h}h ${m}m`;
+      if (m > 0) return `${m}m ${rem}s`;
+      return `${rem}s`;
+    }
+
+    async function pollTelemetry() {
+      if (activeView !== 'jarvis') return;
+      try {
+        const r = await fetch('/api/telemetry');
+        if (!r.ok) return;
+        const t = await r.json();
+        const cpu = Number(t.cpu_percent || 0);
+        cpuHistory.push(cpu);
+        while (cpuHistory.length > 24) cpuHistory.shift();
+        if (jCpuVal) jCpuVal.textContent = `${cpu.toFixed(0)}%`;
+        drawCpuSparkline();
+        if (jRamVal) jRamVal.textContent = `${Number(t.ram_used_gb || 0).toFixed(1)} / ${Number(t.ram_total_gb || 0).toFixed(1)} GB`;
+        if (jRamBar) jRamBar.style.width = `${Math.min(100, Math.max(0, Number(t.ram_percent || 0)))}%`;
+        if (jModelVal) {
+          jModelVal.textContent = t.mode === 'ollama'
+            ? (t.local_model || 'qwen')
+            : t.mode === 'classai'
+              ? (t.cloud_model || 'claude')
+              : t.mode === 'compare'
+                ? 'Qwen vs Claude'
+                : 'Auto · hybrid';
+        }
+        if (jSpeedVal) {
+          jSpeedVal.textContent = t.last_speed_ms != null ? `${(Number(t.last_speed_ms) / 1000).toFixed(2)} s` : 'Belum ada';
+        }
+        if (jEarsVal) jEarsVal.textContent = `mlx-whisper · ${t.lang || 'id'}`;
+        if (jVoiceVal) {
+          jVoiceVal.textContent = t.tts_backend === 'classai'
+            ? `ClassAI · ${t.classai_tts_model || 'tts'}`
+            : t.tts_backend === 'piper'
+              ? 'Offline · Piper'
+              : 'Edge · Ardi';
+        }
+        if (jUptimeVal) jUptimeVal.textContent = formatUptime(t.uptime_s);
+        if (jNowText && appState === 'standby' && t.last_activity) {
+          jNowText.textContent = t.last_activity;
+        }
+      } catch (_) {}
+    }
+
+    function drawJarvisCore(now) {
+      requestAnimationFrame(drawJarvisCore);
+      if (activeView !== 'jarvis') return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = jarvisCanvas.clientWidth || window.innerWidth;
+      const h = jarvisCanvas.clientHeight || window.innerHeight;
+      if (jarvisCanvas.width !== Math.round(w * dpr) || jarvisCanvas.height !== Math.round(h * dpr)) {
+        jarvisCanvas.width = Math.round(w * dpr);
+        jarvisCanvas.height = Math.round(h * dpr);
+      }
+      const ctx = jarvisCtx;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const tSec = now * 0.001;
+      const pal = JARVIS_PALETTES[jarvisTheme] || JARVIS_PALETTES.ultron;
+      const audioEnergy = appState === 'speaking'
+        ? Math.max(0.28, getAudioEnergy())
+        : appState === 'listening'
+          ? Math.min(1, micLevel * 10)
+          : appState === 'thinking'
+            ? 0.42 + Math.sin(tSec * 5.0) * 0.14
+            : 0.06 + Math.sin(tSec * 1.4) * 0.03;
+
+      const cx = w * 0.5;
+      const cy = h * 0.40;
+      const baseR = Math.max(66, Math.min(126, Math.min(w, h) * 0.155));
+      const rRing1 = baseR * 1.24;
+      const rRing2 = baseR * 1.46;
+      const rTick = baseR * 1.66;
+
+      // Sync NOW state label
+      if (jNowState) {
+        jNowState.textContent = appState === 'thinking' ? 'Processing'
+          : appState === 'speaking' ? 'Speaking'
+          : appState === 'listening' ? 'Listening'
+          : 'Standby';
+      }
+
+      // 1. Ambient radial bloom
+      const bloomR = rTick * (1.55 + audioEnergy * 0.38);
+      const bgGlow = ctx.createRadialGradient(cx, cy, baseR * 0.25, cx, cy, bloomR);
+      bgGlow.addColorStop(0, pal.bgInner);
+      bgGlow.addColorStop(0.45, pal.bgMid);
+      bgGlow.addColorStop(1, 'transparent');
+      ctx.fillStyle = bgGlow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Outer 360° tick dial / audio-reactive reticle
+      const ringAlpha = appState === 'standby' ? 0.26 : appState === 'thinking' ? 0.68 : 0.88;
+      const tickCount = 96;
+      for (let i = 0; i < tickCount; i++) {
+        const ang = (i / tickCount) * Math.PI * 2;
+        const isCardinal = i % 24 === 0;
+        const isMajor = i % 6 === 0;
+        let boost = 0;
+        if (appState === 'speaking' && freqData && freqData.length) {
+          const bin = Math.floor(((i % 24) / 24) * Math.min(24, freqData.length - 1));
+          boost = (freqData[bin] / 255) * 16;
+        } else if (appState === 'speaking') {
+          boost = Math.abs(Math.sin(tSec * 7 + i * 0.45)) * 12;
+        } else if (appState === 'listening') {
+          boost = Math.abs(Math.sin(tSec * 5 + i * 0.35)) * (3 + audioEnergy * 16);
+        } else if (appState === 'thinking') {
+          boost = Math.pow(Math.max(0, Math.sin(tSec * 3.8 - i * 0.26)), 3) * 10;
+        }
+        const len = (isCardinal ? 14 : isMajor ? 8 : 4) + boost;
+        ctx.strokeStyle = `${pal.ring}${isCardinal ? Math.min(1, ringAlpha + 0.2) : ringAlpha * 0.72})`;
+        ctx.lineWidth = isCardinal ? 2.0 : isMajor ? 1.3 : 1.0;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * rTick, cy + Math.sin(ang) * rTick);
+        ctx.lineTo(cx + Math.cos(ang) * (rTick + len), cy + Math.sin(ang) * (rTick + len));
+        ctx.stroke();
+      }
+
+      // 3. Nested hairline rings + counter-rotating segmented arcs
+      ctx.strokeStyle = `${pal.ring}${ringAlpha * 0.45})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(cx, cy, rRing1, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, rRing2, 0, Math.PI * 2); ctx.stroke();
+
+      const rotSpeed = appState === 'thinking' ? 1.35 : appState === 'speaking' ? 0.65 : appState === 'listening' ? 0.45 : 0.16;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(tSec * rotSpeed);
+      ctx.strokeStyle = `${pal.ring}${Math.min(1, ringAlpha + 0.12)})`;
+      ctx.lineWidth = 2.4;
+      for (let s = 0; s < 3; s++) {
+        const a0 = s * ((Math.PI * 2) / 3) + 0.25;
+        ctx.beginPath(); ctx.arc(0, 0, rRing2, a0, a0 + 0.95); ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-tSec * rotSpeed * 0.75);
+      ctx.strokeStyle = `${pal.ring}${ringAlpha * 0.72})`;
+      ctx.lineWidth = 1.6;
+      for (let s = 0; s < 4; s++) {
+        const a0 = s * (Math.PI / 2) + 0.18;
+        ctx.beginPath(); ctx.arc(0, 0, rRing1, a0, a0 + 0.52); ctx.stroke();
+      }
+      ctx.restore();
+
+      // 4. Organic noise-displaced 3D plasma orb
+      const buildBlobPath = (radiusScale, phaseOffset, amp) => {
+        ctx.beginPath();
+        const steps = 96;
+        for (let i = 0; i <= steps; i++) {
+          const a = (i / steps) * Math.PI * 2;
+          const n =
+            Math.sin(a * 3 + tSec * (1.2 + audioEnergy * 2.0) + phaseOffset) * 0.48 +
+            Math.cos(a * 5 - tSec * (1.6 + audioEnergy * 2.6) + phaseOffset * 1.4) * 0.30 +
+            Math.sin(a * 7 + tSec * (2.3 + audioEnergy * 3.1) - phaseOffset * 0.8) * 0.22;
+          const rr = baseR * radiusScale * (1 + n * amp);
+          const x = cx + Math.cos(a) * rr;
+          const y = cy + Math.sin(a) * rr;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+      };
+
+      const wobbleAmp = 0.045 + audioEnergy * 0.10;
+      ctx.save();
+      buildBlobPath(1.0, 0, wobbleAmp);
+      ctx.clip();
+
+      // Deep core plasma fill
+      const coreGrad = ctx.createRadialGradient(
+        cx + Math.sin(tSec * 1.3) * 10,
+        cy + Math.cos(tSec * 1.1) * 10,
+        baseR * 0.08,
+        cx,
+        cy,
+        baseR * 1.12
+      );
+      coreGrad.addColorStop(0, pal.hot);
+      coreGrad.addColorStop(0.28 + audioEnergy * 0.16, pal.secondary);
+      coreGrad.addColorStop(0.68, pal.primary);
+      coreGrad.addColorStop(1, '#120303');
+      ctx.fillStyle = coreGrad;
+      ctx.fillRect(cx - baseR * 1.3, cy - baseR * 1.3, baseR * 2.6, baseR * 2.6);
+
+      // Turbulent swirling inner plasma lobes
+      ctx.globalCompositeOperation = 'lighter';
+      for (let l = 0; l < 3; l++) {
+        const ang = tSec * (0.9 + l * 0.42 + audioEnergy * 1.1) + l * 2.1;
+        const ox = cx + Math.cos(ang) * baseR * 0.26;
+        const oy = cy + Math.sin(ang * 1.3) * baseR * 0.22;
+        const lGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, baseR * 0.72);
+        lGrad.addColorStop(0, l === 0 ? pal.hot + '88' : pal.secondary + '66');
+        lGrad.addColorStop(0.5, pal.primary + '38');
+        lGrad.addColorStop(1, 'transparent');
+        ctx.fillStyle = lGrad;
+        ctx.beginPath();
+        ctx.arc(ox, oy, baseR * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 3D orbiting micro-particles inside the orb
+      const rotY = tSec * (0.35 + audioEnergy * 1.45);
+      const rotX = Math.sin(tSec * 0.4) * 0.45;
+      const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+      const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+      for (const p of jarvisParticles) {
+        const th = p.theta + tSec * p.speed * (1 + audioEnergy * 1.8);
+        const rad = baseR * p.rFrac * (1 + Math.sin(tSec * 2.2 + p.phase) * 0.08 * (1 + audioEnergy));
+        const x0 = rad * Math.sin(p.phi) * Math.cos(th);
+        const y0 = rad * Math.cos(p.phi);
+        const z0 = rad * Math.sin(p.phi) * Math.sin(th);
+        const x1 = x0 * cosY - z0 * sinY;
+        const z1 = x0 * sinY + z0 * cosY;
+        const y2 = y0 * cosX - z1 * sinX;
+        const z2 = y0 * sinX + z1 * cosX;
+        const depth = (z2 / baseR + 1.4) / 2.4;
+        const px = cx + x1;
+        const py = cy + y2;
+        const pr = p.size * (0.55 + depth * 0.9 + audioEnergy * 0.45);
+        ctx.fillStyle = depth > 0.65 ? pal.hot : pal.secondary;
+        ctx.globalAlpha = Math.max(0.12, Math.min(0.95, depth * (0.55 + audioEnergy * 0.45)));
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.restore();
+
+      // Translucent Fresnel glowing rim around organic blob
+      buildBlobPath(1.0, 0, wobbleAmp);
+      ctx.strokeStyle = pal.secondary;
+      ctx.globalAlpha = 0.65 + audioEnergy * 0.30;
+      ctx.lineWidth = 2.0 + audioEnergy * 1.4;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      buildBlobPath(1.04, 1.8, wobbleAmp * 1.15);
+      ctx.strokeStyle = pal.primary;
+      ctx.globalAlpha = 0.30 + audioEnergy * 0.25;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // 5. Status readout directly under the orb
+      const statusY = cy + rTick + 36;
+      const label = appState === 'thinking' ? 'PROCESSING'
+        : appState === 'speaking' ? 'SPEAKING'
+        : appState === 'listening' ? 'LISTENING'
+        : 'STANDBY';
+      ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const spaced = label.split('').join(' ');
+      const tw = ctx.measureText(spaced).width;
+      ctx.fillStyle = pal.primary;
+      ctx.shadowColor = pal.primary;
+      ctx.shadowBlur = appState === 'standby' ? 6 : 14;
+      ctx.beginPath();
+      ctx.arc(cx - tw / 2 - 14, statusY, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = appState === 'standby' ? pal.muted : pal.text;
+      ctx.fillText(spaced, cx, statusY);
+    }
+
     let customPortraitImg = null;
     let customPortraitExists = false;
     let portraitLandmarks = null;
@@ -1398,14 +2800,18 @@
     };
 
     function syncViewButtons() {
+      const isJarvis = activeView === 'jarvis';
       const is2D = activeView === '2d';
+      const is3D = activeView === '3d';
+      document.body.classList.toggle('mode-jarvis', isJarvis);
       viewBtns.forEach((b) => b.classList.toggle('active', b.dataset.view === activeView));
-      brandTitle.textContent = is2D ? 'ANDY · 2D HUD' : 'ANDY · 3D AVATAR';
-      stageCanvas.style.display = (!is2D && !useFallback) ? 'block' : 'none';
-      fallbackCanvas.style.display = (!is2D && useFallback) ? 'block' : 'none';
+      brandTitle.textContent = isJarvis ? 'A · N · D · Y' : is2D ? 'ANDY · 2D HUD' : 'ANDY · 3D AVATAR';
+      stageCanvas.style.display = (is3D && !useFallback) ? 'block' : 'none';
+      fallbackCanvas.style.display = (is3D && useFallback) ? 'block' : 'none';
       hud2dCanvas.style.display = is2D ? 'block' : 'none';
+      jarvisCanvas.style.display = isJarvis ? 'block' : 'none';
       document.querySelectorAll('.view-3d-only').forEach((el) => {
-        el.style.display = is2D ? 'none' : '';
+        el.style.display = is3D ? '' : 'none';
       });
       document.querySelectorAll('.view-2d-only').forEach((el) => {
         if (!is2D) {
@@ -1416,18 +2822,28 @@
           el.style.display = '';
         }
       });
-      if (is2D) {
+      document.querySelectorAll('.view-jarvis-only').forEach((el) => {
+        el.style.display = isJarvis ? '' : 'none';
+      });
+      if (isJarvis || is2D) {
         loadBanner.classList.add('hidden');
       } else if (!threeBooted) {
         threeBooted = true;
         initThree();
       }
+      if (isJarvis) {
+        pollTelemetry();
+        if (!telemetryTimer) telemetryTimer = setInterval(pollTelemetry, 2000);
+      } else if (telemetryTimer) {
+        clearInterval(telemetryTimer);
+        telemetryTimer = null;
+      }
     }
 
     function setViewMode(mode, persist = true) {
-      activeView = mode === '2d' ? '2d' : '3d';
+      activeView = normalizeView(mode);
       if (persist) {
-        try { localStorage.setItem('andy_ui_view', activeView); } catch (_) {}
+        try { localStorage.setItem('andy_ui_view_v2', activeView); } catch (_) {}
       }
       syncViewButtons();
     }
@@ -1907,15 +3323,31 @@
       modeSel.value = st.mode || 'auto';
       langSel.value = st.lang || 'id';
       ttsSel.value = st.tts_backend || 'auto';
+      const optOllama = modeSel.querySelector('option[value="ollama"]');
+      if (optOllama) optOllama.textContent = `Qwen (${st.local_model || 'lokal'})`;
+      const optCloud = modeSel.querySelector('option[value="classai"]');
+      if (optCloud) optCloud.textContent = `Claude (${st.cloud_model || 'cloud'})`;
       customPortraitExists = Boolean(st.portrait_exists);
       portraitLandmarks = st.portrait_landmarks || null;
       loadCustomPortraitImage();
       syncViewButtons();
-      engineReadout.textContent = `${st.local_model || 'ollama'} + ${st.cloud_model || 'classai'} · ${st.stt_backend || 'stt'}`;
+      const activeModeLabel = st.mode === 'ollama'
+        ? `Qwen · ${st.local_model || 'lokal'}`
+        : st.mode === 'classai'
+          ? `Claude · ${st.cloud_model || 'cloud'}`
+          : st.mode === 'compare'
+            ? 'Compare · Qwen vs Claude'
+            : `Auto Hybrid (${st.local_model || 'lokal'} + ${st.cloud_model || 'cloud'})`;
+      engineReadout.textContent = `${activeModeLabel} · ${st.stt_backend || 'stt'}`;
+      if (versionTag && st.version_full) {
+        versionTag.textContent = `${st.version_full} · Build ${st.build_time || ''}`;
+        versionTag.title = `Mulai server: ${st.started_at || ''}`;
+      }
       if (bootMeta) {
         const av = st.avatar_exists ? `${st.avatar_name} (${st.avatar_size_mb} MB)` : 'avatar belum terunduh';
         const pt = st.portrait_exists ? st.portrait_name : 'ilustrasi Indonesia bawaan';
-        bootMeta.textContent = `Ollama: ${st.ollama_online ? 'ONLINE' : 'OFFLINE'} · 3D: ${av} · 2D: ${pt}`;
+        const ver = st.version_full ? `${st.version_full} · Build ${st.build_time} · Mulai ${st.started_at}\n` : '';
+        bootMeta.textContent = `${ver}Ollama: ${st.ollama_online ? 'ONLINE' : 'OFFLINE'} · 3D: ${av} · 2D: ${pt}`;
       }
     }
 
@@ -1978,8 +3410,30 @@
       }
     });
     viewBtns.forEach((btn) => {
-      btn.addEventListener('click', () => setViewMode(btn.dataset.view || '3d'));
+      btn.addEventListener('click', () => setViewMode(btn.dataset.view || 'jarvis'));
     });
+    if (jarvisThemeBtn) {
+      jarvisThemeBtn.addEventListener('click', () => {
+        jarvisTheme = jarvisTheme === 'ultron' ? 'jarvis' : 'ultron';
+        try { localStorage.setItem('andy_jarvis_theme', jarvisTheme); } catch (_) {}
+        applyJarvisTheme();
+        drawCpuSparkline();
+      });
+    }
+    if (jarvisHudToggle) {
+      jarvisHudToggle.addEventListener('click', () => {
+        document.body.classList.toggle('j-hud-hidden');
+      });
+    }
+    if (transcriptHead && transcriptPanel) {
+      transcriptHead.addEventListener('click', () => transcriptPanel.classList.toggle('j-collapsed'));
+    }
+    if (systemHead && systemCard) {
+      systemHead.addEventListener('click', () => systemCard.classList.toggle('j-collapsed'));
+    }
+    if (nowHead && nowCard) {
+      nowHead.addEventListener('click', () => nowCard.classList.toggle('j-collapsed'));
+    }
     portraitBtn.addEventListener('click', () => portraitFile.click());
     portraitFile.addEventListener('change', async () => {
       const file = portraitFile.files && portraitFile.files[0];
@@ -2053,8 +3507,28 @@
       await updateSettings({ clear_history: true });
     });
     modeSel.addEventListener('change', () => updateSettings({ mode: modeSel.value }));
-    langSel.addEventListener('change', () => updateSettings({ lang: langSel.value }));
-    ttsSel.addEventListener('change', () => updateSettings({ tts_backend: ttsSel.value }));
+    const syncLangAndTts = () => {
+      if (ttsSel.value === 'piper' && langSel.value !== 'en') {
+        ttsSel.value = 'edge';
+        showHudToast('ℹ️ Piper offline hanya untuk English (EN). Otomatis memakai Edge TTS (Online gratis) untuk Bahasa Indonesia.', 4500);
+        updateSettings({ tts_backend: 'edge', lang: langSel.value });
+        return;
+      }
+      updateSettings({ lang: langSel.value, tts_backend: ttsSel.value });
+    };
+    langSel.addEventListener('change', syncLangAndTts);
+    ttsSel.addEventListener('change', syncLangAndTts);
+    if (micSel) {
+      micSel.addEventListener('change', () => {
+        if (micSel.value) localStorage.setItem('andy_ui_mic_id', micSel.value);
+        else localStorage.removeItem('andy_ui_mic_id');
+      });
+    }
+    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', () => {
+        refreshMicDevices(false);
+      });
+    }
     document.querySelectorAll('.quick-btn').forEach((btn) => {
       btn.addEventListener('click', () => sendChat(btn.dataset.q || ''));
     });
@@ -2091,13 +3565,32 @@
     }
 
     // Boot
+    function updateLiveClock() {
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const hhmmss = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      if (liveClock) {
+        liveClock.textContent = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmmss}`;
+      }
+      if (jarvisClockTime) jarvisClockTime.textContent = hhmmss;
+      if (jarvisClockDate) {
+        const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+        const mons = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+        jarvisClockDate.textContent = `${days[d.getDay()]}, ${mons[d.getMonth()]} ${d.getDate()}`;
+      }
+    }
+    updateLiveClock();
+    setInterval(updateLiveClock, 1000);
     syncViewButtons();
+    refreshMicDevices(true);
+    requestAnimationFrame(drawJarvisCore);
     requestAnimationFrame(drawHud2D);
     fetch('/api/status')
       .then((r) => r.json())
       .then((st) => {
-        if (!urlViewParam && !localStorage.getItem('andy_ui_view') && st.default_view) {
-          activeView = st.default_view === '2d' ? '2d' : '3d';
+        if (!urlViewParam && !localStorage.getItem('andy_ui_view_v2') && st.default_view) {
+          activeView = normalizeView(st.default_view);
+          syncViewButtons();
         }
         applyStatus(st);
       })

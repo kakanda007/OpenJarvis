@@ -52,14 +52,38 @@ _TEXT_FALLBACK_BACKEND = "brave,yahoo,mojeek,startpage,wikipedia"
 _NEWS_FALLBACK_BACKEND = "bing,yahoo"
 _TEXT_SINGLE_FALLBACKS = ("brave", "yahoo", "startpage")
 
-_WEATHER_KEYWORD_RE = re.compile(r"(?:\b(?:prakiraan\s+cuaca(?:h|nya)?|cuaca(?:h|nya)?|weather)\b|天気)", re.IGNORECASE)
-_WEATHER_CITY_RE = re.compile(
-    r"(?:(?:prakiraan\s+)?cuaca(?:h|nya)?(?:\s+(?:di|kota|daerah))?\s+|weather(?:\s+(?:in|at|for))?\s+)([A-Za-z][A-Za-z\s\-]{1,40})",
+_WEATHER_KEYWORD_RE = re.compile(
+    r"(?:\b(?:prakiraan\s+cuaca(?:h|nya)?|cuaca(?:h|nya)?|weather|suhu(?:nya)?|temperatur|mendung|hujan)\b|"
+    r"\bkondisi(?:nya)?\s+(?:(?:cuaca|langit|udara)\s+)?(?:(?:hari\s+ini|saat\s+ini|sekarang)\s+)?di\s+[A-Za-z]|"
+    r"\bdi\s+(?:kota\s+|daerah\s+)?[A-Za-z][A-Za-z\s\-]{1,30}?\s+(?:(?:hari\s+ini|sekarang|saat\s+ini|gimana|bagaimana)\s+){0,2}kondisi(?:nya)?\b|"
+    r"天気)",
     re.IGNORECASE,
 )
+_WEATHER_CITY_RE = re.compile(
+    r"(?:(?:prakiraan\s+)?cuaca(?:h|nya)?(?:\s+(?:di|kota|daerah))?\s+|"
+    r"(?:suhu(?:nya)?|temperatur|mendung|hujan)(?:\s+(?:hari\s+ini|sekarang|saat\s+ini))?(?:\s+(?:di|kota|daerah))?\s+|"
+    r"kondisi\s+(?:(?:cuaca|langit|udara)\s+)?(?:(?:hari\s+ini|saat\s+ini|sekarang)\s+)?di\s+(?:kota\s+|daerah\s+)?|"
+    r"weather(?:\s+(?:in|at|for))?\s+)([A-Za-z][A-Za-z\s\-]{1,40})",
+    re.IGNORECASE,
+)
+_WEATHER_DI_CITY_RE = re.compile(
+    r"\bdi\s+(?:kota\s+|daerah\s+)?([A-Za-z][A-Za-z\s\-]{1,40}?)(?:\s+(?:cuaca(?:h|nya)?|suhu(?:nya)?|temperatur|kondisi(?:nya)?|lagi|sedang|hari\s+ini|sekarang|saat\s+ini|besok|gimana|bagaimana|berapa|ya|dong|hujan|mendung|cerah|panas)\b|[?!.,]|$)",
+    re.IGNORECASE,
+)
+_WEATHER_PREFIX_CITY_RE = re.compile(
+    r"^(?:(?:kalau|kalo|cek|lihat)\s+)?([A-Za-z][A-Za-z\-]{2,30})\s+(?:cuaca(?:h|nya)?|suhu(?:nya)?|hujan|mendung)\b",
+    re.IGNORECASE,
+)
+_WEATHER_INVALID_CITIES = frozenset(
+    {
+        "hari ini", "sekarang", "saat ini", "besok", "today", "now", "tomorrow",
+        "bagaimana", "gimana", "berapa", "apakah", "ya", "dong", "lagi", "sedang",
+        "itu", "ini", "sana", "sini", "kondisi", "cuaca", "cuacanya", "suhu", "suhunya",
+    }
+)
 _WEATHER_TAIL_STRIP_RE = re.compile(
-    r"\s+\b(?:hari\s+ini|sekarang|besok|malam\s+ini|siang\s+ini|pagi\s+ini|sore\s+ini|"
-    r"today|now|tomorrow|tonight|ya|dong|tolong|bagaimana|gimana)\b.*$",
+    r"\s+\b(?:hari\s+ini|sekarang|saat\s+ini|besok|malam\s+ini|siang\s+ini|pagi\s+ini|sore\s+ini|"
+    r"today|now|tomorrow|tonight|ya|dong|tolong|bagaimana|gimana|lagi|sedang)\b.*$",
     re.IGNORECASE,
 )
 
@@ -124,19 +148,19 @@ def extract_weather_city(query: str) -> Optional[str]:
     raw = (query or "").strip()
     if not raw or not _WEATHER_KEYWORD_RE.search(raw):
         return None
-    m = _WEATHER_CITY_RE.search(raw)
-    if m:
+    for pattern in (_WEATHER_CITY_RE, _WEATHER_DI_CITY_RE, _WEATHER_PREFIX_CITY_RE):
+        m = pattern.search(raw)
+        if not m:
+            continue
         candidate = _WEATHER_TAIL_STRIP_RE.sub("", m.group(1)).strip(" ?!.,")
-        if candidate and candidate.lower() not in (
-            "hari ini", "sekarang", "besok", "today", "now", "tomorrow", "bagaimana", "gimana",
-        ):
+        if candidate and candidate.lower() not in _WEATHER_INVALID_CITIES:
             return candidate
     default_city = os.environ.get("ANDY_DEFAULT_CITY", "Jakarta").strip()
     return default_city or "Jakarta"
 
 _IMPLICIT_SEARCH_RE = re.compile(
     r"(?:"
-    r"\b(?:cuaca(?:h|nya)?|prakiraan\s+cuaca(?:h|nya)?|weather(?:\s+in)?|"
+    r"\b(?:cuaca(?:h|nya)?|prakiraan\s+cuaca(?:h|nya)?|weather(?:\s+in)?|suhu(?:nya)?|temperatur|mendung|hujan|"
     r"kurs\s+(?:dollar|dolar|usd|rupiah|idr|yen|jpy|sgd|euro|eur)|nilai\s+tukar|exchange\s+rate|"
     r"harga\s+(?:bitcoin|btc|eth|ethereum|emas|saham|bbm|bensin|pertamax)|"
     r"current\s+price|stock\s+price|"
@@ -144,6 +168,8 @@ _IMPLICIT_SEARCH_RE = re.compile(
     r"rilis\s+terbaru|versi\s+terbaru|update\s+terbaru|kabar\s+terbaru|"
     r"berita\s+(?:terbaru|terkini|hari\s+ini)|terkini|"
     r"latest\s+release|latest\s+version)\b|"
+    r"\bkondisi(?:nya)?\s+(?:(?:cuaca|langit|udara)\s+)?(?:(?:hari\s+ini|saat\s+ini|sekarang)\s+)?di\s+[A-Za-z]+\b|"
+    r"\bdi\s+(?:kota\s+|daerah\s+)?[A-Za-z][A-Za-z\s\-]{1,30}?\s+(?:(?:hari\s+ini|sekarang|saat\s+ini|gimana|bagaimana)\s+){0,2}kondisi(?:nya)?\b|"
     r"\b(?:rilis|release|versi|version|update|berita|news)\b.{0,35}\b(?:terbaru|terkini|latest|hari\s+ini|today)\b|"
     r"\b(?:terbaru|terkini|latest)\b.{0,25}\b(?:rilis|release|versi|version|update)\b|"
     r"天気|最新ニュース|為替|最新リリース|最新バージョン"

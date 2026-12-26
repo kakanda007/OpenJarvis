@@ -202,7 +202,10 @@ def _build_system_prompt(
     if lang == "jv":
         return f"{base}\n\n[Language Override] Wangsuli nganggo Basa Jawa alus (Krama Alus / Ngoko Alus) sing sopan lan ringkes."
     if lang == "id":
-        return f"{base}\n\n[Language Override] Balas dalam Bahasa Indonesia yang natural dan ringkas."
+        return (
+            f"{base}\n\n[Language Override] Balas dalam Bahasa Indonesia yang baku, natural, dan ringkas. "
+            "Jangan mengarang kata aneh dan jangan menebak data real-time (cuaca, kurs, berita) bila tidak ada di konteks."
+        )
     return base
 
 
@@ -2438,14 +2441,22 @@ def _cmd_ui(args: argparse.Namespace) -> int:
         AndyAvatarServer,
         default_avatar_path,
         default_portrait_path,
+        default_ui_log_path,
         ensure_default_avatar,
+        get_ui_build_info,
     )
 
     action = (args.action or "start").strip().lower()
+    build_info = get_ui_build_info(_repo_dir())
     avatar_target = Path(args.avatar).expanduser() if getattr(args, "avatar", None) else default_avatar_path()
     portrait_target = Path(args.portrait).expanduser() if getattr(args, "portrait", None) else default_portrait_path()
-    view_mode = (getattr(args, "view", None) or os.environ.get("ANDY_UI_VIEW") or "3d").strip().lower()
-    view_mode = "2d" if view_mode == "2d" else "3d"
+    raw_view = (getattr(args, "view", None) or os.environ.get("ANDY_UI_VIEW") or "jarvis").strip().lower()
+    view_mode = raw_view if raw_view in ("jarvis", "3d", "2d") else "jarvis"
+    view_labels = {
+        "jarvis": "Jarvis Core (Orb & Telemetry HUD)",
+        "3d": "Opsi 1 — 3D GLB Avatar",
+        "2d": "Opsi 2 — 2D Portrait HUD",
+    }
     host = (getattr(args, "host", None) or DEFAULT_UI_HOST).strip()
     raw_port = getattr(args, "port", None)
     if raw_port is None:
@@ -2458,12 +2469,16 @@ def _cmd_ui(args: argparse.Namespace) -> int:
         p_exists = portrait_target.is_file()
         print("ANDY Visual Console (Opsi 1: 3D & Opsi 2: 2D HUD) — Status")
         print("=" * 56)
-        print(f"URL lokal   : http://{host}:{port}")
-        print(f"View default: {view_mode.upper()} ({'Opsi 2 — 2D Portrait HUD' if view_mode == '2d' else 'Opsi 1 — 3D GLB Avatar'})")
+        print(f"Versi           : {build_info['version_full']}")
+        print(f"Build UI        : {build_info['build_time']}")
+        print(f"Waktu Sekarang  : {build_info['started_at']}")
+        print(f"URL lokal       : http://{host}:{port}")
+        print(f"View default    : {view_mode.upper()} ({view_labels[view_mode]})")
         print(f"Avatar GLB  : {avatar_target} ({'OK, ' + f'{size_mb:.1f} MB' if exists else 'BELUM TERUNDUH'})")
         print(f"Foto 2D HUD : {portrait_target} ({'OK (kustom)' if p_exists else 'ilustrasi Indonesia bawaan'})")
         print(f"Bahasa      : {_resolve_active_lang(args.lang)}")
         print(f"TTS backend : {args.tts_backend or os.environ.get('ANDY_TTS_BACKEND', 'auto')}")
+        print(f"Log file    : {default_ui_log_path()}")
         if not exists:
             print("\nUnduh avatar default: ./scripts/stive_hybrid.sh ui warmup")
         return 0
@@ -2487,13 +2502,17 @@ def _cmd_ui(args: argparse.Namespace) -> int:
             except Exception as exc:
                 print(f"⚠️  Gagal mengunduh avatar GLB ({exc}). Tetap lanjut dengan mode fallback 2D.", file=sys.stderr)
 
-        url = f"http://{host}:{port}" + ("?view=2d" if view_mode == "2d" else "")
-        print(f"ANDY Visual Console ({'Opsi 2: 2D HUD' if view_mode == '2d' else 'Opsi 1: 3D Avatar'}) — ONLINE")
+        url = f"http://{host}:{port}" + (f"?view={view_mode}" if view_mode in ("2d", "3d") else "")
+        print(f"ANDY Visual Console ({view_labels[view_mode]}) — ONLINE")
         print("=" * 56)
+        print(f"Versi           : {build_info['version_full']}")
+        print(f"Build UI        : {build_info['build_time']}")
+        print(f"Waktu Mulai     : {build_info['started_at']}")
         print(f"Buka di browser : {url}")
         print(f"Avatar GLB      : {avatar_target} ({'OK' if avatar_target.is_file() else 'fallback'})")
         print(f"Foto 2D HUD     : {portrait_target} ({'kustom' if portrait_target.is_file() else 'ilustrasi Indonesia bawaan'})")
         print(f"Bahasa / TTS    : {_resolve_active_lang(args.lang)} / {args.tts_backend or os.environ.get('ANDY_TTS_BACKEND', 'auto')}")
+        print(f"Log file        : {default_ui_log_path()}")
         print("Tekan Ctrl+C (atau tombol 'Matikan UI' di browser) untuk menghentikan.")
         server = AndyAvatarServer(
             host=host,
@@ -2509,7 +2528,8 @@ def _cmd_ui(args: argparse.Namespace) -> int:
         try:
             server.run(open_browser=not bool(getattr(args, "no_open", False)))
         except KeyboardInterrupt:
-            print("\nANDY 3D Avatar Console dihentikan.")
+            pass
+        print("\nANDY Visual Console dihentikan.")
         return 0
 
     print(f"Error: aksi ui tidak dikenal: {action!r}. Pilihan: start | warmup | status", file=sys.stderr)
@@ -2667,11 +2687,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_tg.add_argument("text", nargs="*", help="Pesan untuk subcommand test-send")
     p_tg.set_defaults(func=_cmd_telegram)
 
-    p_ui = sub.add_parser("ui", help="ANDY Visual Console lokal (Opsi 1: 3D GLB & Opsi 2: 2D Portrait HUD)")
+    p_ui = sub.add_parser("ui", help="ANDY Visual Console lokal (Jarvis Core / 3D Avatar / 2D HUD)")
     p_ui.add_argument("action", nargs="?", default="start", choices=("start", "warmup", "status"))
     p_ui.add_argument("--host", default="127.0.0.1", help="Host server lokal (default: 127.0.0.1)")
     p_ui.add_argument("--port", type=int, default=None, help="Port HTTP lokal (default: 8765)")
-    p_ui.add_argument("--view", default=None, choices=("3d", "2d"), help="Tampilan awal: 3d (Opsi 1) atau 2d (Opsi 2)")
+    p_ui.add_argument("--view", default=None, choices=("jarvis", "3d", "2d"), help="Tampilan awal: jarvis (default) | 3d | 2d")
     p_ui.add_argument("--avatar", default=None, help="Path custom file .glb (ARKit + Oculus visemes)")
     p_ui.add_argument("--portrait", default=None, help="Path foto portrait PNG/JPG/WEBP untuk Opsi 2 (2D HUD)")
     p_ui.add_argument("--engine", default=None, help="auto | ollama | classai")

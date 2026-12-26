@@ -35,7 +35,7 @@ def test_deterministic_commands_match_safe_intents():
 def test_deterministic_rejects_unknown_apps_and_long_queries():
     assert match_command("buka aplikasi_asing_yang_tidak_ada", execute=False) is None
     assert match_command("buka ../../etc/passwd", execute=False) is None
-    assert match_command("halo andy apa kabar hari ini?", execute=False) is None
+    assert match_command("jelaskan singkat apa itu RAM", execute=False) is None
     long_msg = "jam berapa " + ("dan tolong ceritakan sejarah komputer secara lengkap " * 5)
     assert match_command(long_msg, execute=False) is None
     assert match_command("@local jam berapa sekarang", execute=False) is None
@@ -56,7 +56,7 @@ def test_hybrid_router_tier0_tier1_tier2():
     assert d0.engine == "deterministic"
 
     # Tier 1: simple Indonesian chat stays local
-    d1 = router.decide("Halo ANDY, apa kabar?")
+    d1 = router.decide("Jelaskan singkat apa itu RAM")
     assert d1.tier == "local"
     assert d1.engine == "ollama"
     assert d1.model == "qwen2.5:3b"

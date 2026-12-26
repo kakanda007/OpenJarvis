@@ -7,10 +7,10 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 
 ---
 
-## Fitur Aktif (Fase 0 – 5)
+## Fitur Aktif (Fase 0 – 6)
 
 ### 1. 3-Tier Hybrid Routing (`auto` / `ollama` / `classai`)
-- **Tier 0 — Deterministik Lokal (0 token, ~1–170 ms):** waktu & tanggal, jam dunia 20+ kota (Sydney, Tokyo, London, dll.), status baterai/RAM/disk MacBook, IP lokal, kontrol volume, buka aplikasi macOS (`apple music`, Finder, dll.), status Git, serta perintah memori & profil.
+- **Tier 0 — Deterministik Lokal (0 token, ~1–170 ms):** waktu & tanggal, jam dunia 20+ kota (Sydney, Tokyo, London, dll.), sapaan ringan (*"apa kabar"*, *"gimana kabarnya"*), status baterai/RAM/disk MacBook, IP lokal, kontrol volume, buka aplikasi macOS (`apple music`, Finder, dll.), status Git, serta perintah memori & profil. Pertanyaan cuaca natural lintas kota Indonesia (*"di Manado cuacanya gimana"*, *"di Medan gimana kondisinya"*) juga ditangani akurat.
 - **Tier 1 — LLM Lokal (Ollama `qwen2.5:3b`):** percakapan ringan, privasi penuh, tanpa biaya API.
 - **Tier 2 — LLM Cloud (ClassAI Router `https://router.classai.id/v1`):** tugas berat/reasoning lewat endpoint OpenAI-compatible dengan parameter `CLASSAI_API_KEY` dan `CLASSAI_MODEL` (default: `claude-sonnet-5.5`).
 
@@ -18,7 +18,7 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 - **Default terkunci ke Bahasa Indonesia (`id`)** agar STT **`mlx-whisper/large-v3-turbo`** (GPU Metal Apple Silicon, fallback `faster-whisper`) tidak salah menangkap ucapan pendek sebagai bahasa lain. Bisa diganti kapan saja ke bahasa lain atau mode **multi-bahasa (`auto`/`multi`)** lewat `./scripts/stive_hybrid.sh lang` atau `/lang default <bahasa>`.
 - **Opsi 1 TTS Gratis (`edge-tts`):** suara pria `id-ID-ArdiNeural` (ID), `en-GB-RyanNeural` (EN), `ja-JP-KeitaNeural` (JA), `jv-ID-DimasNeural` (Jawa).
 - **Opsi 2 TTS (`classai`):** via `POST /v1/audio/speech` — mendukung `elevenlabs-v4-turbo` (termasuk **Basa Jawa**) dan `openai-tts-mini` (`onyx`, hemat kredit). Cek katalog suara gratis lewat `./scripts/stive_hybrid.sh voices`.
-- **Male-Only Voice Lock & Telemetry:** memblokir fallback suara perempuan (macOS `Damayanti`/`Kyoko` dan Piper ID perempuan) serta menampilkan waktu `loading TTS`, `ketik→speak`, dan durasi audio.
+- **Male-Only Voice Lock & Telemetry:** memblokir fallback suara perempuan (macOS `Damayanti`/`Kyoko` dan Piper ID perempuan) serta menampilkan waktu `loading TTS`, `ketik→speak`, dan durasi audio. Pelafalan kustom TTS (`ANDY_TTS_PRONUNCIATIONS="Stive=Steve,Ka=Kak"`) menjaga tampilan teks tetap `"Stive"`/`"Ka"` sementara suara membacanya natural `"Steve"`/`"Kak"`.
 
 ### 3. Memori Jangka Panjang Lokal (Fase 3.1)
 - Disimpan **100% lokal di luar Git** (`~/.openjarvis/`): `USER.md` (profil pengguna), `MEMORY.md` (fakta jangka panjang), dan `andy_memory.db` (indeks **SQLite FTS5**).
@@ -43,12 +43,23 @@ Kustomisasi **OpenJarvis** menjadi asisten pribadi bergaya **Jarvis** (tenang, l
 - **Briefing & Watchdog Proaktif (`ultron`):** merangkum cuaca lokal (Open-Meteo), berita utama, memori aktif, baterai/RAM/SSD, Ollama, dan update `upstream/main` — terjadwal via cron (`ULTRON_BRIEFING_CRON`) dengan notifikasi macOS & push Telegram.
 - **Telegram Bot Bridge (`telegram`):** chat teks maupun **voice note** ke ANDY dari HP (`python-telegram-bot` + `faster-whisper`), terkunci *fail-closed* ke `TELEGRAM_ALLOWED_USER_IDS`.
 
+### 8. Visual Console `v1.6.0` — Jarvis Core · 3D Avatar · 2D HUD (Fase 6)
+- **3 Mode Visual (tab switcher):**
+  - **`Jarvis Core` (default):** tampilan layar penuh ala Jarvis/Ultron dengan *orb* plasma 3D + partikel + reticle/dial 360° reaktif audio, toggle tema **`🔥 Ultron`** ↔ **`⚡ Jarvis`**, panel `TRANSCRIPT` yang bisa dilipat, serta telemetri live `SYSTEM` (CPU sparkline, RAM bar, MODEL, SPEED, EARS, VOICE, UPTIME via `/api/telemetry`) dan panel `NOW`.
+  - **`3D Avatar`:** avatar pria Indonesia berkemeja Batik 3D (`~/.openjarvis/avatars/andy.glb`) berbasis Three.js dengan *lip-sync* 15 Oculus viseme + 19 ARKit morph targets, lengkap dengan skrip generator otomatis Blender 5.3 + MPFB2 ([`src/openjarvis/stive/blender_avatar.py`](src/openjarvis/stive/blender_avatar.py)).
+  - **`2D HUD`:** ilustrasi/foto 2D lokal dengan *lip-sync* landmark wajah YuNet.
+- **Pemilih AI & Mode `Compare`:** pilih `Auto (Hybrid)`, `Qwen (Lokal)`, `Claude (Cloud)`, atau **`Compare (Qwen vs Claude)`** untuk membandingkan jawaban keduanya berdampingan (*side-by-side*).
+- **Mic Selector, Auto-Stop VAD & Info Suara Transparan:**
+  - Dropdown `Mic` otomatis melewati mikrofon virtual (`BlackHole`, `Microsoft Teams Audio`, dll.) dan memprioritaskan `MacBook Pro Microphone`, dilengkapi meter level RMS real-time dan auto-stop saat hening.
+  - Setiap balasan menampilkan badge asal suara & nama voice (mis. `Edge TTS (online gratis) · id-ID-ArdiNeural`, `ClassAI (cloud) · elevenlabs-v4-turbo · Ersa`, `Offline (Piper)`), tombol **`🔊 Putar`** ulang, **`⏹ Stop Suara`**, serta guard otomatis jika `Piper (Offline · khusus EN)` dipilih saat bahasa bukan Inggris.
+- **Versi, Jam Live & Log Diagnostik:** menampilkan versi UI (`v1.6.0`), tanggal + jam live sampai detik (WIB), dan file log rotasi `~/.openjarvis/logs/andy_ui.log` yang bisa diunduh lewat tombol **`📋 Log`** (`GET /api/logs`).
+
 ---
 
 ## Arsitektur Singkat
 
 ```text
-Input (Ketik / Push-to-Talk STT faster-whisper)
+Input (Ketik / Push-to-Talk / Wake Word / Visual Console UI · STT mlx-whisper)
    │
    ├── [opsional] --face-auth (YuNet + SFace lokal)
    │
@@ -59,7 +70,7 @@ ANDY Hybrid Router (src/openjarvis/stive/router.py)
    └── Tier 2: ClassAI Router (claude-sonnet-5.5) — reasoning kompleks
    │        └─ Konteks otomatis: persona ANDY + USER.md + MEMORY.md/FTS5
    ▼
-Output (Teks + TTS pria: edge-tts gratis / ClassAI ElevenLabs v4 / OpenAI onyx)
+Output (Teks + Visual Jarvis Core/3D/2D + TTS pria: edge-tts gratis / ClassAI ElevenLabs v4 / OpenAI onyx)
 ```
 
 ---
@@ -132,6 +143,15 @@ ollama pull qwen2.5:3b
 ./scripts/stive_hybrid.sh ultron start --notify --telegram
 ./scripts/stive_hybrid.sh telegram status
 ./scripts/stive_hybrid.sh telegram start
+
+# Visual Console (Jarvis Core default, 3D Avatar, 2D HUD)
+./scripts/stive_hybrid.sh ui                 # Buka UI (default: Jarvis Core)
+./scripts/stive_hybrid.sh ui --view 3d       # Buka langsung mode 3D Avatar
+./scripts/stive_hybrid.sh ui --view 2d       # Buka langsung mode 2D HUD
+./scripts/stive_hybrid.sh ui status          # Cek versi, waktu build, view default, & lokasi log
+
+# (Opsional) Generate ulang avatar 3D Batik di Blender 5.3 + MPFB2
+/Applications/Blender.app/Contents/MacOS/Blender --background --python src/openjarvis/stive/blender_avatar.py
 ```
 
 > **Catatan singkat:** Di dalam `chat`/`voice`/`listen`, tersedia slash command: `/status`, `/mode auto|ollama|classai`, `/model <nama-model|reset>`, `/lang id|auto|en|ja|jv`, `/lang default <bahasa>`, `/speak on|off`, `/stream on|off`, `/tts auto|edge|classai|piper`, `/search <kata>`, `/web auto|off`, `/remember <fakta>`, `/memory [kata]`, `/forget <id>`, `/profile [Field: Nilai]`, `/stop`, `/start`, `/exit`.
@@ -148,9 +168,19 @@ ollama pull qwen2.5:3b
 - [Fase 3.3 — Hybrid Web Search (`ddgs`)](docs/STIVE_PHASE3_SEARCH.md)
 - [Fase 4 — Wake Word ("Hey Andy") & Streaming TTS](docs/STIVE_PHASE4_WAKE_STREAM.md)
 - [Fase 5 — Ultron Layer & Telegram Bot Bridge](docs/STIVE_PHASE5_ULTRON_TELEGRAM.md)
+- [Katalog ClassAI Router Images API (54 Model Gambar)](docs/CLASSAI_IMAGE_API.md)
 
-### Roadmap Berikutnya
-- Aksi produktivitas macOS (clipboard, Apple Notes/Reminders/Calendar) + MCP.
+### Roadmap Berikutnya (Terinspirasi OpenAI Skydive & Ekosistem macOS)
+- **Tahap A — Vision Mode (`👁 Lihat Layar`) + Hands-Free & Barge-In:**
+  - Tangkap layar macOS (`screencapture` / ScreenCaptureKit) → analisa dengan model Vision via ClassAI Router agar ANDY bisa membaca error terminal, kode, dokumen, atau grafik yang sedang terbuka.
+  - Mode *hands-free* langsung di Visual Console (`Jarvis Core`) termasuk *barge-in* (memotong suara ANDY saat Ka mulai bicara).
+- **Tahap B — Pilot Mode (Kontrol Desktop macOS Aman):**
+  - Aksi kontrol layar lintas aplikasi (klik, ketik, scroll, navigasi) yang terinspirasi *Pilot Mode* Skydive.
+  - *Guardrail* ketat: konfirmasi eksplisit sebelum aksi sensitif (hapus file, kirim email/pesan, ubah konfigurasi), gerak mouse atau tekan `Esc` langsung menghentikan pilot seketika, serta audit log lengkap ke `andy_ui.log`.
+- **Tahap C — Floating Pill, Screen Annotation Overlay & Aksi Native macOS:**
+  - Jendela *floating pill* tipis + global hotkey (`⌥ + Space`) dan overlay anotasi transparan di layar untuk menyorot/menunjuk bagian UI secara real-time.
+  - Integrasi aksi produktivitas macOS native (clipboard, Apple Notes, Reminders, Calendar, Mail) + konektor MCP.
+- **Integrasi ClassAI Images API (`/imagine`):** generate & edit gambar langsung dari CLI, Visual Console, dan Telegram menggunakan referensi [`docs/CLASSAI_IMAGE_API.md`](docs/CLASSAI_IMAGE_API.md).
 
 ---
 

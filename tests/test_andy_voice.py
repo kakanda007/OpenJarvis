@@ -30,7 +30,7 @@ def test_clean_text_for_tts():
     assert "link" in cleaned
     assert "print(1)" not in cleaned
     assert "kode ditampilkan di layar" in cleaned
-    assert clean_text_for_tts("Selamat siang, Ka Stive.") == "Selamat siang, Ka Steve."
+    assert clean_text_for_tts("Selamat siang, Ka Stive.") == "Selamat siang, Kak Steve."
     assert clean_text_for_tts("Suasana festive hari ini.") == "Suasana festive hari ini."
 
 
@@ -366,3 +366,32 @@ def test_chat_slash_lang_multi_and_default_persist(tmp_path):
             os.environ.pop("ANDY_LANGUAGE", None)
         else:
             os.environ["ANDY_LANGUAGE"] = prev_env
+
+
+def test_tts_pronunciation_ka_and_stive_word_boundaries():
+    import os
+    from openjarvis.stive.voice import DEFAULT_TTS_PRONUNCIATIONS, clean_text_for_tts
+
+    assert "Ka=Kak" in DEFAULT_TTS_PRONUNCIATIONS
+    prev = os.environ.get("ANDY_TTS_PRONUNCIATIONS")
+    try:
+        os.environ.pop("ANDY_TTS_PRONUNCIATIONS", None)
+        spoken = clean_text_for_tts("Halo Ka Stive, kabar cuaca di Jakarta gimana, Ka?")
+        assert spoken == "Halo Kak Steve, kabar cuaca di Jakarta gimana, Kak?"
+    finally:
+        if prev is None:
+            os.environ.pop("ANDY_TTS_PRONUNCIATIONS", None)
+        else:
+            os.environ["ANDY_TTS_PRONUNCIATIONS"] = prev
+
+
+def test_bare_greeting_deterministic_vs_multi_clause():
+    g = match_command("gimana kabarnya", execute=True)
+    assert g is not None and g.command_name == "greeting" and g.language == "id"
+    assert "baik" in g.response.lower()
+
+    g_en = match_command("how are you", execute=True)
+    assert g_en is not None and g_en.command_name == "greeting" and g_en.language == "en"
+
+    # Multi-clause message must NOT be swallowed by greeting handler
+    assert match_command("kabar saya baik, kondisi hari ini di jakarta gimana", execute=True) is None

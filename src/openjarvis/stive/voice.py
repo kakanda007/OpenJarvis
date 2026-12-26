@@ -98,7 +98,7 @@ DEFAULT_STT_HOTWORDS = (
     "Hey Andy, Halo Andy, Stop Andy, Andy, cuaca, Jakarta, buka, kurs, berita, "
     "stop listening, stop mendengarkan, Apple Music, Python"
 )
-DEFAULT_TTS_PRONUNCIATIONS = "Stive=Steve"
+DEFAULT_TTS_PRONUNCIATIONS = "Stive=Steve,Ka=Kak"
 SUPPORTED_LANGUAGES = ("id", "en", "ja", "jv")
 LANGUAGE_CHOICES = ("id", "auto", "en", "ja", "jv")
 LANGUAGE_LABELS: dict[str, str] = {

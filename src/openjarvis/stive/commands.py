@@ -131,6 +131,16 @@ _MACOS_APP_DIRS = (
 
 # ── Intent regexes (ID / EN / JA) ──────────────────────────────────────────
 
+_GREETING_RE = re.compile(
+    r"^(?:(?:(?:halo|hai|hi|hello|hey|selamat\s+(?:pagi|siang|sore|malam)|sugeng\s+(?:enjang|siang|sonten|dalu))"
+    r"(?:[,!\s]+andy)?[,!\s]+)|(?:andy[,!\s]+))?"
+    r"(?:apa\s+kabar(?:nya)?|gimana\s+kabar(?:nya)?|bagaimana\s+kabar(?:nya)?|"
+    r"piye\s+kabar(?:e|ipun)?|how\s+are\s+you(?:\s+doing)?|お元気ですか)"
+    r"(?:[,!\s]+(?:andy|ka|kak|bos|sir|ya|nih|dong|hari\s+ini|sekarang|boss))*"
+    r"[\s?!.。？]*$",
+    re.IGNORECASE,
+)
+
 _TIME_RE = re.compile(
     r"^(?:(?:halo|hey|hi|sugeng\s+enjang)\s+andy[,!\s]+|andy[,!\s]+)?"
     r"(?:(?:sekarang|hari\s+ini|sakniki|saiki)\s+)?(?:jam\s+berapa|pukul\s+berapa|tanggal\s+berapa|hari\s+apa|"
@@ -852,6 +862,20 @@ def match_command(
 
     if _HELP_RE.match(text):
         return CommandResult(handled=True, command_name="help", response=_help_text(lang), language=lang)
+
+    if _GREETING_RE.match(text):
+        greeting_map = {
+            "en": "I am doing well and all systems are ready, Sir. How may I assist you today?",
+            "jv": "Kabar kula sae lan sedaya sistem sampun siap, Ka. Wonten ingkang saged kula bantu dinten menika?",
+            "ja": "順調です。すべてのシステムが待機しております。本日はどのようなご用件でしょうか？",
+            "id": "Kabar saya baik dan semua sistem siap, Ka. Ada yang bisa saya bantu hari ini?",
+        }
+        return CommandResult(
+            handled=True,
+            command_name="greeting",
+            response=greeting_map.get(lang, greeting_map["id"]),
+            language=lang,
+        )
 
     return None
 

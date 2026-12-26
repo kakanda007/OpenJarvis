@@ -228,12 +228,29 @@ def test_open_meteo_weather_and_city_extraction():
     from openjarvis.stive.search import extract_weather_city
 
     assert extract_weather_city("cuaca di Jakarta hari ini") == "Jakarta"
+    assert extract_weather_city("Kalau di Manado cuacanya gimana?") == "Manado"
+    assert extract_weather_city("Kalau di Medan gimana kondisinya?") == "Medan"
+    assert extract_weather_city("di Medan kondisinya gimana?") == "Medan"
+    assert extract_weather_city("di Bandung suhunya berapa sekarang?") == "Bandung"
+    assert extract_weather_city("Manado cuacanya gimana?") == "Manado"
+    assert extract_weather_city("cuaca gimana ya") == "Jakarta"
+    assert extract_weather_city("kabar saya baik, kondisi hari ini di jakarta gimana") == "jakarta"
+    assert extract_weather_city("lihat kondisi di Manado") == "Manado"
+    assert extract_weather_city("suhu di Bandung sekarang") == "Bandung"
+    assert extract_weather_city("apakah di Surabaya lagi hujan") == "Surabaya"
     assert extract_weather_city("coba cek cuacah di Medan gimana") == "Medan"
     assert extract_weather_city("cuacanya di Bandung sekarang") == "Bandung"
     assert extract_weather_city("weather in Tokyo today") == "Tokyo"
     assert extract_weather_city("cuaca hari ini") == "Jakarta"
     assert extract_weather_city("kurs dollar hari ini") is None
+    assert extract_weather_city("kondisi baterai macbook") is None
+    assert extract_weather_city("kondisi pasar saham hari ini") is None
     assert detect_search_intent("coba cek cuacah di Medan gimana").should_search is True
+    assert detect_search_intent("kabar saya baik, kondisi hari ini di jakarta gimana").should_search is True
+    assert detect_search_intent("Kalau di Medan gimana kondisinya?").should_search is True
+    assert detect_search_intent("di Medan kondisinya gimana?").should_search is True
+    assert detect_search_intent("lihat kondisi di Manado").should_search is True
+    assert detect_search_intent("suhu di Bandung sekarang").should_search is True
 
     def handler(request: httpx.Request) -> httpx.Response:
         if "geocoding-api.open-meteo.com" in str(request.url):
